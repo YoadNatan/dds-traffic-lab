@@ -189,5 +189,5 @@ def test_node_payload_fill_cpu_and_static_property(tmp_path, fake_dds):
     assert len(set(b"".join(p for p in seen if p))) > 100  # all byte values
     plan, nodes, _, s = _node_run(tmp_path, fake_dds, {"name": "static", "discovery": "static"})
     q = nodes[0].participant.qos
-    assert q.property["dds.discovery.endpoint.lbediscovery.config_file"].endswith("static/ddslab.xml")
+    assert Path(q.property["dds.discovery.endpoint.lbediscovery.config_file"]).parts[-2:] == ("static", "ddslab.xml")
     assert all(x["errors"] == [] for x in s.values())

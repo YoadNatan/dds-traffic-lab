@@ -14,6 +14,12 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.9", "3.12"]
+        exclude:
+          - os: ubuntu-latest  # no Python 3.9 builds for the current Ubuntu runner
+            python: "3.9"
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,3 +28,16 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -e ".[test]"
       - run: python -m pytest -q
+
+  # The tests that need the real Connext 7.7 XML parser and type system (rti.connext from PyPI;
+  # no license is needed for them) and tshark for the Wireshark filters.
+  connext:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo DEBIAN_FRONTEND=noninteractive apt-get update -q && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q tshark
+      - run: python -m pip install -e ".[test]" "rti.connext==7.7.*"
+      - run: python -m pytest -q -rs

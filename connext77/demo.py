@@ -65,9 +65,9 @@ class Node:
 
     def start(self) -> "Node":
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         self.proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                     bufsize=1, env=env)
+                                     encoding="utf-8", errors="replace", bufsize=1, env=env)
         self.reader = threading.Thread(target=self._pump, daemon=True)
         self.reader.start()
         return self

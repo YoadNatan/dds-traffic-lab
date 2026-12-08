@@ -18,9 +18,10 @@ def test_init_does_not_overwrite(workdir, capsys):
     (workdir / "traffic_model.yaml").write_text("# mine\n")
     assert main(["init", "."]) == 0
     assert "not overwritten" in capsys.readouterr().out
-    assert (workdir / "traffic_model.yaml").read_text() == "# mine\n"
+    assert (workdir / "traffic_model.yaml").read_text(encoding="utf-8") == "# mine\n"
     assert main(["init", ".", "--force"]) == 0
-    assert (workdir / "traffic_model.yaml").read_text() == (TEMPLATES / "traffic_model.yaml").read_text()
+    assert ((workdir / "traffic_model.yaml").read_text(encoding="utf-8")
+            == (TEMPLATES / "traffic_model.yaml").read_text(encoding="utf-8"))
 
 
 def test_check(workdir, capsys):
