@@ -1,0 +1,46 @@
+# דוגמה: הרצה על כמה מחשבים, עם מודל התבנית (ddslab init).
+#
+# בכל מחשב בדיקה (Linux או Windows):
+#   ddslab agent --token "$DDSLAB_TOKEN"
+# ובמחשב שמנהל את הניסוי (יכול להיות אחד ממחשבי הבדיקה):
+#   ddslab run traffic_model.yaml --matrix examples/multi_host/matrix.yaml --out results/lab --token "$DDSLAB_TOKEN"
+#
+# צריך: TCP 7788 (agent) ו-UDP בטווח הפורטים של ה-domain פתוחים בין המחשבים,
+# ושעונים מסונכרנים (NTP/PTP) כדי שזמני latency בין מחשבים יהיו משמעותיים.
+
+duration_sec: 120
+warmup_sec: 20
+linger_sec: 5
+nodes_per_process: 4
+
+late_joiner:
+  role: display
+  at_sec: 60
+
+variants:
+  - name: baseline
+  - name: multicast_data
+    data_multicast: true
+
+hosts:
+  - name: lab1
+    address: 10.0.0.11              # הכתובת שהצמתים האחרים מגיעים אליה
+    agent: http://10.0.0.11:7788
+    roles: [sensor]
+    capture_iface: eth0             # Windows: \Device\NPF_{...}  (ddslab doctor --interfaces)
+    netem_dev: eth0
+  - name: lab2
+    address: 10.0.0.12
+    agent: http://10.0.0.12:7788
+    roles: [controller, display]
+    capture_iface: eth0
+    netem_dev: eth0
+
+networks:
+  - name: unshaped
+  - name: wan_10m
+    rate_mbit: 10                   # מעצב את היציאה של כל מחשב
+    delay_ms: 20
+
+capture:
+  enabled: true

@@ -1,0 +1,93 @@
+# =====================================================================
+# ddslab — מודל תעבורה (למילוי)
+# ---------------------------------------------------------------------
+# מתארים כאן *מה* המערכת שולחת ו*מי* שולח ומקבל. מהקובץ הזה הכלי מייצר:
+# טיפוסי XML, פרופילי QoS, תוכנית פריסה, חישוב קיבולת והרצות מדידה.
+#
+# בדיקה מהירה אחרי מילוי:   ddslab check  traffic_model.yaml
+# חישוב קיבולת בלי רשת:     ddslab calc   traffic_model.yaml
+# ערכים שעוד לא ידועים — השאירו הערכה סבירה וסמנו בהערה; את מספר הצמתים
+# אפשר לסרוק אחר כך בקובץ המטריצה (scales).
+# =====================================================================
+
+system:
+  name: my_system          # שם חופשי (מופיע בדוחות)
+  domain_id: 10            # DDS domain לבדיקה (0–232). כדאי domain שלא משמש מערכות אחרות ברשת
+
+# ---------------------------------------------------------------------
+# roles — סוגי תהליכים. כל מופע = תהליך אחד עם DomainParticipant אחד.
+# count = כמה מופעים מהסוג הזה יש במערכת (0 = מבוטל).
+# ---------------------------------------------------------------------
+roles:
+  sensor:
+    count: 10
+    description: "יחידת קצה ששולחת מדידות"
+  controller:
+    count: 2
+    description: "תחנת שליטה"
+  display:
+    count: 4
+    description: "עמדת תצוגה"
+
+# ---------------------------------------------------------------------
+# topics — ערוץ נתונים אחד בכל רשומה.
+#
+#   payload_bytes   גודל הודעה אחת אחרי סריאליזציה (בתים, בלי כותרות רשת).
+#                   הכלי מוסיף לכל הודעה 20 בתי מדידה; ערך קטן מ-20 יישלח כ-20.
+#   instances       כמה ישויות (keys) כל *צומת שולח* מעדכן. 200 מטרות = 200.
+#   rate_hz         כמה עדכונים בשנייה לכל ישות (pattern: periodic).
+#                   קצב צומת שולח = instances × rate_hz.
+#   pattern         periodic = זרם קבוע | burst = התפרצויות (ראו Event למטה).
+#   publishers      אילו roles כותבים את ה-topic (כל מופע של ה-role כותב).
+#   subscribers     אילו roles קוראים אותו.
+#   reliability     best_effort (בלי אישורים) | reliable (HEARTBEAT/ACKNACK).
+#   durability      volatile | transient_local (מצטרף מאוחר מקבל היסטוריה).
+#   history_depth   כמה דגימות אחרונות לשמור לכל ישות (או all).
+#   multicast       true = הקוראים מקבלים את הנתונים ב-multicast (ברירת מחדל: false).
+# ---------------------------------------------------------------------
+topics:
+  Status:
+    description: "מצב תקופתי של כל ישות"
+    payload_bytes: 128
+    instances: 50
+    rate_hz: 10
+    publishers: [sensor]
+    subscribers: [controller, display]
+    reliability: best_effort
+    durability: volatile
+    history_depth: 1
+
+  Command:
+    description: "פקודה מתחנת שליטה ליחידות"
+    payload_bytes: 64
+    instances: 10
+    rate_hz: 1
+    publishers: [controller]
+    subscribers: [sensor]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  Event:
+    description: "התראות שמגיעות בהתפרצויות"
+    payload_bytes: 256
+    pattern: burst
+    burst:
+      count: 25            # כמה הודעות בכל התפרצות (לכל צומת שולח)
+      interval_ms: 10      # מרווח בין הודעות בתוך התפרצות (0 = ברצף)
+      every_sec: 15        # התפרצות כל 15 שניות — או at_sec: [5, 15, 30]
+      offset_sec: 5        # התפרצות ראשונה אחרי 5 שניות
+    instances: 25
+    publishers: [sensor]
+    subscribers: [controller]
+    reliability: reliable
+    durability: volatile
+    history_depth: 25
+
+# ---------------------------------------------------------------------
+# network — הנחות לחישוב רוחב הפס על הקו.
+# ---------------------------------------------------------------------
+network:
+  mtu: 1500                # MTU של הקו (הודעות גדולות מתפצלות לחבילות IP)
+  link_overhead_bytes: 38  # תקורת שכבת הקו לכל חבילה. Ethernet = 38 (כולל preamble ו-IFG)
+  budgets_mbps: [2, 10, 100]  # קווי תקציב להשוואה בדוחות (אפשר להשאיר ריק [])

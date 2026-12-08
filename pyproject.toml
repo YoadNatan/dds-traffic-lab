@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ddslab"
+version = "0.1.0"
+description = "DDS traffic & discovery capacity lab for RTI Connext: calculator, load generator, pcap analysis, HTML reports"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["PyYAML>=5.4"]
+
+[project.optional-dependencies]
+dds = ["rti.connext>=7.0"]
+test = ["pytest>=7"]
+
+[project.scripts]
+ddslab = "ddslab.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ddslab*"]
+
+[tool.setuptools.package-data]
+ddslab = ["templates/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

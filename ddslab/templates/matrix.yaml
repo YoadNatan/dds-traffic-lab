@@ -1,0 +1,77 @@
+# =====================================================================
+# ddslab — מטריצת ניסוי (למילוי)
+# ---------------------------------------------------------------------
+# כל הרצה = variant (תצורת QoS/Discovery) × scale (מספר צמתים) × network.
+# הרצה:  ddslab run --model traffic_model.yaml --matrix matrix.yaml --out results/first
+# =====================================================================
+
+duration_sec: 60        # משך כל הרצה (מהעלייה ועד סוף השידור)
+warmup_sec: 10          # שניות ראשונות שלא נכנסות לממוצע "מצב יציב" (זמן העלייה נמדד בנפרד)
+linger_sec: 3           # המתנה בסוף לקבלת הודעות אחרונות לפני סגירה
+start_spread_ms: 0      # פיזור זמני עלייה בין צמתים (0 = כולם יחד: "סערת עלייה")
+nodes_per_process: 1    # כמה צמתים בתהליך Python אחד (להגדיל בסריקות של עשרות צמתים כדי לחסוך זיכרון)
+
+# צומת שמצטרף באמצע ההרצה (מדידת late joiner). למחוק את הבלוק אם לא צריך.
+late_joiner:
+  role: display
+  at_sec: 30
+
+# ---------------------------------------------------------------------
+# variants — התצורות שמשווים. ערך שלא מופיע = כמו במודל.
+#   reliability / durability / history_depth   דריסה לכל ה-topics
+#   batching: {max_bytes, flush_ms}            הפעלת Batching בכותבים
+#   data_multicast: true|false                  נתונים ב-multicast לכל ה-topics
+#   discovery: sdp | sdp2 | static | static2
+#       sdp     = SPDP + SEDP (ברירת המחדל של Connext)
+#       sdp2    = SPDP2 + SEDP (גילוי משתתפים חדש, Connext 7.x)
+#       static  = SPDP + DPSE (נקודות קצה סטטיות, בלי SEDP; ראו README)
+#       static2 = SPDP2 + DPSE
+#   discovery_peers: unicast | multicast        איך משתתפים מוצאים זה את זה
+#   participant_xml / writer_xml / reader_xml   קטע XML גולמי שמוזרק לפרופיל (למתקדמים)
+# ---------------------------------------------------------------------
+variants:
+  - name: baseline
+  - name: batching
+    batching: {max_bytes: 8192, flush_ms: 10}
+  - name: static_discovery
+    discovery: static
+
+# ---------------------------------------------------------------------
+# scales — מספרי צמתים לסריקה. counts מחליף ערכים; factor מכפיל את המודל.
+# ---------------------------------------------------------------------
+scales:
+  - name: model            # בדיוק כמו במודל
+  # - name: small
+  #   counts: {sensor: 4, controller: 1, display: 1}
+  # - name: x2
+  #   factor: 2
+
+# ---------------------------------------------------------------------
+# networks — תנאי רשת (Linux בלבד, דורש root: tc netem).
+# ---------------------------------------------------------------------
+networks:
+  - name: unshaped
+  # - name: radio_2mbit
+  #   rate_mbit: 2
+  #   delay_ms: 30
+  #   jitter_ms: 5
+  #   loss_pct: 0.5
+
+# ---------------------------------------------------------------------
+# hosts — איפה רצים הצמתים. בלי hosts הכול רץ על המחשב הזה.
+# להרצה על כמה מחשבים: מפעילים בכל מחשב  ddslab agent --token SECRET
+# ---------------------------------------------------------------------
+# hosts:
+#   - name: lab1
+#     address: 10.0.0.11          # כתובת IP שהצמתים האחרים מגיעים אליה
+#     agent: http://10.0.0.11:7788
+#     roles: [sensor]
+#   - name: lab2
+#     address: 10.0.0.12
+#     agent: http://10.0.0.12:7788
+#     roles: [controller, display]
+
+capture:
+  enabled: true            # הקלטת תעבורה (dumpcap / tcpdump) וניתוח אוטומטי
+  # iface: any             # ממשק להקלטה. ברירת מחדל: any ב-Linux, Loopback ב-Windows מקומי
+  snaplen: 0               # 0 = חבילה מלאה

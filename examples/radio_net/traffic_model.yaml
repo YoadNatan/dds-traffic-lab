@@ -1,0 +1,61 @@
+# דוגמה: רשת רדיו צרה (כמה Mbps משותפים לכל הצמתים).
+# כל המספרים כאן להמחשה בלבד: החליפו אותם במספרים של המערכת שלכם.
+#
+#   ddslab check examples/radio_net/traffic_model.yaml
+#   ddslab calc  examples/radio_net/traffic_model.yaml --matrix examples/radio_net/matrix.yaml --sweep unit=2:20:2 --html calc.html
+
+system:
+  name: radio_net_example
+  domain_id: 21
+
+roles:
+  unit:
+    count: 8
+    description: "יחידה בשטח"
+  hq:
+    count: 1
+    description: "מפקדה"
+
+topics:
+  Position:
+    description: "מיקום עצמי, פעמיים בשנייה"
+    payload_bytes: 48
+    instances: 1
+    rate_hz: 2
+    publishers: [unit]
+    subscribers: [unit, hq]       # כל יחידה רואה את כל האחרות
+    reliability: best_effort
+    durability: volatile
+    history_depth: 1
+
+  Report:
+    description: "דיווח מצב כל 5 שניות"
+    payload_bytes: 400
+    instances: 1
+    rate_hz: 0.2
+    publishers: [unit]
+    subscribers: [hq]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  Order:
+    description: "פקודות מהמפקדה, בהתפרצויות"
+    payload_bytes: 200
+    pattern: burst
+    burst:
+      count: 8
+      interval_ms: 50
+      every_sec: 20
+      offset_sec: 10
+    instances: 8
+    publishers: [hq]
+    subscribers: [unit]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+network:
+  mtu: 1500
+  link_overhead_bytes: 38        # לרדיו אמיתי: התקורה של שכבת הקו שלו לכל חבילה
+  budgets_mbps: [0.5, 1, 2]

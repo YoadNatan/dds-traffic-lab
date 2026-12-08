@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+results/
+*.pcap
+*.pcapng
+!tests/data/*.pcap
+rti_license.dat

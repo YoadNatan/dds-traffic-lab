@@ -1,0 +1,39 @@
+# דוגמה: השוואת תצורות Discovery ו-QoS על קו רדיו מדומה (Linux + root בשביל netem).
+#
+#   ddslab run examples/radio_net/traffic_model.yaml --matrix examples/radio_net/matrix.yaml --out results/radio
+
+duration_sec: 60
+warmup_sec: 15
+linger_sec: 3
+start_spread_ms: 0          # כל הצמתים עולים יחד: התרחיש הקשה ל-Discovery
+nodes_per_process: 1
+
+late_joiner:
+  role: unit
+  at_sec: 35
+
+variants:
+  - name: baseline
+  - name: sdp2
+    discovery: sdp2         # SPDP2 (Connext 7.x): הכרזות משתתפים קטנות יותר
+  - name: static
+    discovery: static       # בלי SEDP. לוודא קודם: ddslab doctor --check-static <run dir>
+  - name: batching
+    batching: {max_bytes: 1400, flush_ms: 20}
+
+scales:
+  - name: model
+  - name: x2
+    factor: 2
+
+networks:
+  - name: unshaped
+  - name: radio_2m
+    rate_mbit: 2
+    delay_ms: 40
+    jitter_ms: 10
+    loss_pct: 1
+
+capture:
+  enabled: true
+  iface: lo                 # הרצה מקומית: כל התעבורה עוברת ב-loopback
