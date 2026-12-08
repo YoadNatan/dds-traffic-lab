@@ -6,7 +6,7 @@
   profile names on the runner's command line, never changing code.
 
     Participant profiles (one Disc_* plus, optionally, Transport_* / Liveliness_*;
-    the runner combines them, e.g. -participant-qos Disc_2_Unicast_Peers,Transport_SHMEM_UDPv4):
+    the runner combines them, e.g. its participant-qos option Disc_2_Unicast_Peers,Transport_SHMEM_UDPv4):
       Disc_1 .. Disc_5   the five discovery modes of phase A
       Transport_*        UDPv4 / shared memory / Real-Time WAN
       Liveliness_*       participant liveliness: 7.7 defaults vs tuned
@@ -21,7 +21,8 @@
 
   No $(ENV_VAR) in this file on purpose: an undefined variable makes Connext
   reject the whole file. Peers, the CDS address and participant names are set
-  by the runner (-peers, -cds, -node-id) instead.
+  by the runner's peers, cds and node-id options instead (the options start with
+  two dashes, which an XML comment cannot contain).
 -->
 <dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_dds_qos_profiles.xsd">
@@ -55,7 +56,7 @@
          participant indexes 0..4 on that host, so a sixth participant on one
          machine (central node + 5 edge nodes) is never found.
          The address here is for one machine; the runner replaces the list with
-         -peers 10.0.0.1,10.0.0.2,... (it adds the "N@" itself). -->
+         its peers option 10.0.0.1,10.0.0.2,... (it adds the "N@" itself). -->
     <qos_profile name="Disc_2_Unicast_Peers" base_name="Disc_1_Dynamic_Baseline">
       <domain_participant_qos>
         <discovery>
@@ -70,7 +71,7 @@
     <!-- 3. RTI Cloud Discovery Service (CDS): participants announce themselves
          only to the CDS, which forwards the announcements. No multicast.
          Start the service first (connext77/README.md); the runner replaces the
-         address with -cds HOST:PORT. -->
+         address with its cds option HOST:PORT. -->
     <qos_profile name="Disc_3_CloudDiscoveryService" base_name="Disc_1_Dynamic_Baseline">
       <domain_participant_qos>
         <discovery>
@@ -350,7 +351,7 @@
     </qos_profile>
 
     <!-- "All savings together", as in the plan document: batching + LZ4 +
-         time-based filter. Run the runner with -enable-cft as well to add the
+         time-based filter. Run the runner with its enable-cft option as well to add the
          sector content filter. CHANGED: LZ4 value and threshold, see above. -->
     <qos_profile name="QoS_HighRate_Batched_Compressed" base_name="QoS_HighRate_Batched">
       <datawriter_qos>

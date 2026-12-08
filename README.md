@@ -19,9 +19,19 @@
 | שורות הרצה ל-RTI Perftest לפי Topic מהמודל | `ddslab perftest` | לא |
 | הרצה על כמה מחשבים | `ddslab agent` | כן, בכל מחשב |
 
+**ניסוי והדגמה ב-Connext 7.7 LTS:** התיקייה [`connext77/`](connext77/README.md) מממשת את תוכנית הניסוי ל-Connext 7.7. יש בה:
+
+* מריץ גנרי ל-Hub-and-Spoke.
+* פרופילי QoS לחמשת מצבי ה-Discovery ולתכונות חיסכון ברוחב הפס.
+* קובץ Discovery סטטי.
+* חמשת תסריטי ההדגמה.
+* מסנני Wireshark מתוקנים.
+
+מטריצות המדידה של אותה מערכת נמצאות ב-`examples/connext77_system/`.
+
 ## התקנה
 
-צריך Python 3.9 ומעלה. ב-Linux:
+צריך Python 3.9 ומעלה. החבילה `rti.connext` בגרסה 7.7 צריכה Python 3.10 ומעלה. ב-Linux:
 
 ```bash
 python3 -m venv .venv
@@ -288,7 +298,8 @@ ddslab perftest traffic_model.yaml --topic Status
 | `ddslab/capture.py`, `netem.py` | הקלטה והגבלת רשת |
 | `ddslab/pcapio.py`, `rtps.py`, `analyze.py` | קריאת הקלטות, פענוח RTPS ומדדים |
 | `ddslab/report.py` | דוחות HTML (עברית, מצב בהיר/כהה, טבלה מתחת לכל גרף) |
-| `examples/` | רשת רדיו צרה; הרצה על כמה מחשבים |
+| `examples/` | רשת רדיו צרה; הרצה על כמה מחשבים; מערכת Connext 7.7 (`connext77_system`) |
+| `connext77/` | ערכת Connext 7.7: מריץ גנרי, פרופילים, Discovery סטטי ו-CDS, תסריטי הדגמה, מסנני Wireshark |
 
 ## פיתוח ובדיקות
 
@@ -306,4 +317,4 @@ pytest -q
 * הקלטות סינתטיות (`tests/synthetic.py`).
 * הרצות מלאות של `ddslab run`, מקומית ודרך agent, עם תהליכי צמתים אמיתיים.
 
-כשה-Connext מותקן, בדיקה נוספת מעבירה את ה-XML במפענח שלו.
+כשה-Connext מותקן, בדיקות נוספות מעבירות את ה-XML במפענח שלו. כש-`tshark` מותקן, נבדקים גם מסנני ה-Wireshark. ב-CI, ה-job `connext` מתקין את שניהם, כדי שהבדיקות האלה ירוצו ולא ידולגו.
