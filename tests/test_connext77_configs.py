@@ -51,17 +51,18 @@ def test_static_file_describes_every_node_as_the_runner_runs_it(tmp_path):
     assert list(parts) == ["Central_Node", "Edge_1", "Edge_2", "Edge_3"]
     lib = "Connext77_Benchmark_Lib"
     hub = parts["Central_Node"]
-    assert hub["w"] == {"EntityPicture": (f"{lib}::QoS_HighRate_Baseline", 0x100),
-                        "CentralCommand": (f"{lib}::QoS_Command_Reliable", 0x102)}
-    assert hub["r"] == {"UnitStatus": (f"{lib}::QoS_Status_Reliable", 0x201, [])}
+    assert hub["w"] == {"EntityPicture": (f"{lib}::QoS_HighRate_Baseline", 0x100000),
+                        "CentralCommand": (f"{lib}::QoS_Command_Reliable", 0x100002)}
+    assert hub["r"] == {"UnitStatus": (f"{lib}::QoS_Status_Reliable", 0x200001, [])}
     for k in (1, 2, 3):
         e = parts[f"Edge_{k}"]
-        assert e["w"] == {"UnitStatus": (f"{lib}::QoS_Status_Reliable", 0x101)}
+        assert e["w"] == {"UnitStatus": (f"{lib}::QoS_Status_Reliable", 0x100001)}
         assert set(e["r"]) == {"EntityPicture", "CentralCommand"}
     # the ids are the runner's own
     cfg = R.load_scenario(SCENARIO)
     for s in cfg["streams"]:
-        assert R.writer_object_id(s) == 0x100 + s["index"] and R.reader_object_id(s) == 0x200 + s["index"]
+        assert R.writer_object_id(s) == 0x100000 + s["index"] and R.reader_object_id(s) == 0x200000 + s["index"]
+        assert R.writer_entity_id(s) == (0x100000 + s["index"]) * 256 + 2
 
 
 def test_static_file_is_self_contained(tmp_path):
@@ -87,8 +88,8 @@ def test_static_file_follows_stream_qos_sets_and_filters(tmp_path):
     assert list(parts) == ["Central_Node", "Central_Node_2", "Edge_1", "Edge_2"]
     prof = "Connext77_Benchmark_Lib::QoS_HighRate_Batched_Compressed"
     assert parts["Central_Node_2"]["w"]["EntityPicture"][0] == prof
-    assert parts["Edge_1"]["r"]["EntityPicture"] == (prof, 0x200, ["0", "500"])
-    assert parts["Edge_2"]["r"]["EntityPicture"] == (prof, 0x200, ["500", "1000"])
+    assert parts["Edge_1"]["r"]["EntityPicture"] == (prof, 0x200000, ["0", "500"])
+    assert parts["Edge_2"]["r"]["EntityPicture"] == (prof, 0x200000, ["500", "1000"])
     assert parts["Edge_2"]["r"]["CentralCommand"][2] == []  # no filter on that stream
     assert ET.parse(out).getroot().find("domain_library/domain").get("domain_id") == "33"
 

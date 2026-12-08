@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Configuration files the discovery experiments need, generated from the scenario.
 
-  python gen_configs.py static --edges 4 [--stream-qos ...] [--enable-cft] [--out generated/StaticEndpoints.xml]
+  python gen_configs.py static --edges 4 [--stream-qos ...] [--enable-cft] [--out generated/LBEDiscoveryConfig.xml]
   python gen_configs.py cds [--port 7400] [--out generated/cds.xml]
 
 static: the file for Disc_5_Static_DPSE (static endpoint discovery). With
@@ -17,7 +17,7 @@ because the parser accepts no <include> and the plugin may read the file on
 its own. The runner loads it instead of the scenario's xml_files:
 
   python dds_generic_runner.py --role edge --node-id 1 --edges 4 \\
-      --participant-qos Disc_5_Static_DPSE --static-endpoints generated/StaticEndpoints.xml
+      --participant-qos Disc_5_Static_DPSE --static-endpoints generated/LBEDiscoveryConfig.xml
 
 cds: a minimal Cloud Discovery Service configuration (UDPv4, one receive
 port), for Disc_3_CloudDiscoveryService:
@@ -193,7 +193,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="as on the runner")
     st.add_argument("--enable-cft", action="store_true", help="describe the readers' content filters too")
     st.add_argument("--domain", type=int, help="domain id (default: scenario)")
-    st.add_argument("--out", default=str(DEFAULT_OUT / "StaticEndpoints.xml"))
+    st.add_argument("--out", default=str(DEFAULT_OUT / "LBEDiscoveryConfig.xml"))
     cd = sp.add_parser("cds", help="Cloud Discovery Service configuration")
     cd.add_argument("--name", default=CDS_NAME)
     cd.add_argument("--port", type=int, default=R.CDS_DEFAULT_PORT)

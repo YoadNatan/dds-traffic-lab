@@ -173,12 +173,24 @@ def node_name(role: str, node_id: int) -> str:
     return f"Node_{role}_{node_id}"
 
 
+# Fixed RTPS object ids (as in ddslab): static endpoint discovery needs them, and they make each
+# topic recognizable on the wire. The entity id is the object id followed by the entity kind
+# (0x02 keyed writer, 0x07 keyed reader): EntityPicture's writer is 0x10000002 in Wireshark.
+
 def writer_object_id(stream: dict) -> int:
-    return int(stream.get("writer_object_id", 0x100 + int(stream["index"])))
+    return int(stream.get("writer_object_id", 0x100000 + int(stream["index"])))
 
 
 def reader_object_id(stream: dict) -> int:
-    return int(stream.get("reader_object_id", 0x200 + int(stream["index"])))
+    return int(stream.get("reader_object_id", 0x200000 + int(stream["index"])))
+
+
+def writer_entity_id(stream: dict) -> int:
+    return (writer_object_id(stream) << 8) | 0x02
+
+
+def reader_entity_id(stream: dict) -> int:
+    return (reader_object_id(stream) << 8) | 0x07
 
 
 def area(cfg: dict) -> dict:
@@ -590,6 +602,7 @@ class Runner:
         self.offered_deadline_missed = {}
         self.units: dict = {}
         self.cpu_samples: list[float] = []
+        self.timeline: list[dict] = []  # one record per second: sent, received, latency, cpu
         self.phase_log: list[dict] = []
         self.writers: dict[str, WriterSlot] = {}
         self.readers: dict[str, dict] = {}
@@ -949,22 +962,23 @@ class Runner:
 
     # ---------------------------------------------------------------- console
     def _second(self, sec: int, cpu_pct: float) -> None:
-        if self.args.view == "quiet":
-            for t in self.sec_sent:
-                self.sec_sent[t] = 0
-            for t in self.sec_received:
-                self.sec_received[t] = 0
-            return
-        parts = []
-        if self.sec_sent:
-            parts.append("sent " + " ".join(f"{t} {n}/s" for t, n in self.sec_sent.items()))
-        if self.sec_received:
-            rp = []
-            for t, n in self.sec_received.items():
-                w = self.latency[t].take_window()
-                rp.append(f"{t} {n}/s" + (f" (avg {w[0]:.2f}ms, P99 {w[1]:.2f}ms)" if w else ""))
-            parts.append("recv " + " ".join(rp))
-        self.say(f"[{self.name} t={sec:3d}s] " + " | ".join(parts) + f" | cpu {cpu_pct:.1f}%")
+        """Close one second: record it in the timeline (the JSON summary) and print it."""
+        windows = {t: self.latency[t].take_window() for t in self.sec_received}
+        self.timeline.append({
+            "t": sec, "cpu": round(cpu_pct, 2),
+            "sent": dict(self.sec_sent), "received": dict(self.sec_received),
+            "latency_ms": {t: [round(w[0], 3), round(w[1], 3)] for t, w in windows.items() if w}})
+        if self.args.view != "quiet":
+            parts = []
+            if self.sec_sent:
+                parts.append("sent " + " ".join(f"{t} {n}/s" for t, n in self.sec_sent.items()))
+            if self.sec_received:
+                rp = []
+                for t, n in self.sec_received.items():
+                    w = windows[t]
+                    rp.append(f"{t} {n}/s" + (f" (avg {w[0]:.2f}ms, P99 {w[1]:.2f}ms)" if w else ""))
+                parts.append("recv " + " ".join(rp))
+            self.say(f"[{self.name} t={sec:3d}s] " + " | ".join(parts) + f" | cpu {cpu_pct:.1f}%")
         for t in self.sec_sent:
             self.sec_sent[t] = 0
         for t in self.sec_received:
@@ -1042,6 +1056,9 @@ class Runner:
         except Exception as e:
             self.errors.append(f"{type(e).__name__}: {e}")
             self.say(f"[{self.name}] ERROR: {type(e).__name__}: {e}")
+            if "DomainParticipant" in str(e) and not os.environ.get("RTI_LICENSE_FILE"):
+                self.say(f"[{self.name}] hint: without a license file the participant cannot be created: "
+                         f"set RTI_LICENSE_FILE to your rti_license.dat")
         finally:
             self.stop_writing.set()
             for th in threads:
@@ -1093,6 +1110,7 @@ class Runner:
             "requested_deadline_missed": self.deadline_missed,
             "offered_deadline_missed": self.offered_deadline_missed,
             "phases": self.phase_log,
+            "timeline": self.timeline,
             "errors": self.errors,
         }
 
