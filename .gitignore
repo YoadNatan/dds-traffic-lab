@@ -10,3 +10,4 @@ results/
 *.pcapng
 !tests/data/*.pcap
 rti_license.dat
+connext77/generated/

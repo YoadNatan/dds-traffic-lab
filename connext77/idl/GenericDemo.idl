@@ -1,0 +1,96 @@
+// GenericDemo.idl - data model of the RTI Connext 7.7 LTS traffic demo.
+//
+// Three topics (see connext77/README.md):
+//   UnitStatus      key unit_id     periodic, from every edge node to the central node
+//   CentralCommand  key command_id  event driven (bursts), from the central node to the edge nodes
+//   EntityPicture   key entity_id   high rate (10 to 1,000 entities at 1 to 10 Hz)
+//
+// The same types are in ../xml/system_types.xml, which is what the runner loads
+// (DynamicData, no generated code). tests/test_connext77_types.py checks that
+// the two files agree. To regenerate the XML from this file with RTI's tools:
+//   rtiddsgen -convertToXml GenericDemo.idl
+//
+// Every struct is @final: no extensibility header in XCDR, so the size on the
+// wire is exactly the fields. Strings are bounded so sample sizes are known.
+// To test other sizes, change the bounds (or the padding in scenario.json).
+//
+// Measurement fields carried by every sample (not business data):
+//   source_id     the node that wrote the sample
+//   seq           sequence number per instance (gaps = samples not delivered)
+//   timestamp_ns  write time, nanoseconds since the Unix epoch (latency)
+
+module GenericDemo {
+
+  enum HealthKind {
+    HEALTH_OK,
+    HEALTH_DEGRADED,
+    HEALTH_FAILED
+  };
+
+  enum OperationalMode {
+    MODE_STANDBY,
+    MODE_ACTIVE,
+    MODE_MAINTENANCE
+  };
+
+  enum ReadinessKind {
+    READY,
+    PARTIALLY_READY,
+    NOT_READY
+  };
+
+  enum CommandKind {
+    CMD_SET_MODE,
+    CMD_SET_READINESS,
+    CMD_REQUEST_STATUS,
+    CMD_NOTICE
+  };
+
+  // Periodic status of an edge node (health, mode, readiness, resources, position).
+  @final
+  struct UnitStatusSample {
+    @key int32 unit_id;
+    int32 source_id;
+    uint32 seq;
+    int64 timestamp_ns;
+    HealthKind health;
+    OperationalMode mode;
+    ReadinessKind readiness;
+    float resource_pct;
+    float capacity_pct;
+    double pos_x;
+    double pos_y;
+    string<64> state_desc;
+  };
+
+  // A control message from the central node, and the central node's own mode.
+  @final
+  struct CommandSample {
+    @key int32 command_id;
+    int32 source_id;
+    uint32 seq;
+    int64 timestamp_ns;
+    int32 target_unit;
+    CommandKind kind;
+    OperationalMode central_mode;
+    string<256> payload;
+  };
+
+  // One entity of the shared picture: position, velocity, classification, quality.
+  @final
+  struct EntitySample {
+    @key int32 entity_id;
+    int32 source_id;
+    uint32 seq;
+    int64 timestamp_ns;
+    double pos_x;
+    double pos_y;
+    double pos_z;
+    float vel_x;
+    float vel_y;
+    float vel_z;
+    uint16 classification;
+    uint16 identity;
+    uint8 quality;
+  };
+};

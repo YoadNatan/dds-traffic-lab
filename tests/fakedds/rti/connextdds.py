@@ -6,9 +6,12 @@ node runner and the orchestrator be tested without RTI Connext or a license.
 Not a DDS implementation: no QoS, no discovery traffic, no network."""
 from __future__ import annotations
 
+import re
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections import deque
+from types import SimpleNamespace
 
 __version__ = "fake"
 
@@ -44,6 +47,9 @@ class Duration:
 class StatusMask:
     PUBLICATION_MATCHED = 1
     SUBSCRIPTION_MATCHED = 2
+    OFFERED_DEADLINE_MISSED = 4
+    LIVELINESS_CHANGED = 8
+    REQUESTED_DEADLINE_MISSED = 16
 
 
 class DataState:
@@ -54,26 +60,114 @@ class TransportBuiltinMask:
     UDPv4 = 1
 
 
-class _Type:
+class _Member:
     def __init__(self, name: str):
         self.name = name
 
 
+class _Type:
+    def __init__(self, name: str, members: list[str] | None = None):
+        self.name = name
+        self._members = members
+
+    def members(self) -> list:
+        return [_Member(m) for m in (self._members or [])]
+
+
+class _Mask:
+    """str() gives the bits, as the real masks do."""
+
+    def __init__(self, bits: str):
+        self.bits = bits
+
+    def __str__(self) -> str:
+        return self.bits
+
+
+def _participant_qos(profile=None):
+    # profiles named *DPSE* enable static endpoint discovery (SPDP|DPSE), the others SPDP|SEDP
+    plugins = _Mask("01001" if profile and "DPSE" in profile else "00011")
+    return SimpleNamespace(profile=profile, participant_name=SimpleNamespace(name=""),
+                           discovery=SimpleNamespace(initial_peers=[], multicast_receive_addresses=[]),
+                           discovery_config=SimpleNamespace(builtin_discovery_plugins=plugins),
+                           property={})
+
+
+def _endpoint_qos(profile=None):
+    return SimpleNamespace(profile=profile, protocol=SimpleNamespace(rtps_object_id=0))
+
+
+class DomainParticipantQos(SimpleNamespace):
+    def __init__(self):
+        super().__init__(**vars(_participant_qos()))
+
+
+class DataWriterQos(SimpleNamespace):
+    def __init__(self):
+        super().__init__(**vars(_endpoint_qos()))
+
+
+class DataReaderQos(SimpleNamespace):
+    def __init__(self):
+        super().__init__(**vars(_endpoint_qos()))
+
+
+class QosProviderParams:
+    def __init__(self):
+        self.url_profile = []
+        self.string_profile = []
+        self.ignore_user_profile = False
+        self.ignore_environment_profile = False
+        self.ignore_resource_profile = False
+
+
 class QosProvider:
-    def __init__(self, path: str):
+    """Records the files and reads struct member names from XML type files that exist."""
+
+    def __init__(self, path):
+        if isinstance(path, QosProviderParams):
+            self.files = list(path.url_profile)
+            self.strings = list(path.string_profile)
+        else:
+            self.files = [f for f in str(path).split(";") if f]
+            self.strings = []
         self.path = path
+        self.structs: dict[str, list[str]] = {}
+        for f in self.files:
+            try:
+                root = ET.parse(f).getroot()
+            except (OSError, ET.ParseError):
+                continue
+            for mod in root.iter("module"):
+                for st in mod.findall("struct"):
+                    self.structs[f"{mod.get('name')}::{st.get('name')}"] = [m.get("name") for m in st.findall("member")]
 
-    def type(self, name: str) -> _Type:
-        return _Type(name)
+    def type(self, *names) -> _Type:
+        name = names[-1]
+        return _Type(name, self.structs.get(name))
 
-    def participant_qos_from_profile(self, name: str) -> dict:
-        return {"profile": name}
+    def participant_qos_from_profile(self, name: str):
+        return _participant_qos(name)
 
-    def datawriter_qos_from_profile(self, name: str) -> dict:
-        return {"profile": name}
+    def datawriter_qos_from_profile(self, name: str):
+        return _endpoint_qos(name)
 
-    def datareader_qos_from_profile(self, name: str) -> dict:
-        return {"profile": name}
+    def datareader_qos_from_profile(self, name: str):
+        return _endpoint_qos(name)
+
+
+class Filter:
+    def __init__(self, expression: str, parameters=None):
+        self.expression = expression
+        self.parameters = [str(p) for p in (parameters or [])]
+
+    def matches(self, sample: dict) -> bool:
+        expr = re.sub(r"%(\d+)", lambda m: self.parameters[int(m.group(1))], self.expression)
+        expr = re.sub(r"\bAND\b", " and ", expr)
+        expr = re.sub(r"\bOR\b", " or ", expr)
+        expr = expr.replace("<>", "!=")
+        expr = re.sub(r"(?<![<>!=])=(?!=)", "==", expr)
+        return bool(eval(expr, {"__builtins__": {}}, dict(sample)))  # test-only fake
 
 
 class _Matched:
@@ -84,6 +178,21 @@ class _Matched:
 
 class _Lost:
     total_count = 0
+
+
+class _Deadline:
+    def __init__(self):
+        self.total_count = 0
+        self.total_count_change = 0
+        self.last_instance_handle = None
+
+
+class _Liveliness:
+    def __init__(self):
+        self.alive_count = 0
+        self.not_alive_count = 0
+        self.alive_count_change = 0
+        self.not_alive_count_change = 0
 
 
 class _Protocol:
@@ -125,16 +234,44 @@ class _Topic:
     def __init__(self, participant: DomainParticipant, name: str, dyn):
         self.participant = participant
         self.name = name
+        self.filter = None
+
+    def close(self) -> None:
+        pass
+
+
+class _ContentFilteredTopic:
+    def __init__(self, topic: _Topic, name: str, contentfilter: Filter):
+        self.participant = topic.participant
+        self.name = topic.name  # matches writers of the related topic
+        self.cft_name = name
+        self.filter = contentfilter
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class _Endpoint:
     def __init__(self, parent, topic: _Topic):
         self.participant = parent.participant
         self.topic = topic.name
+        self.filter = getattr(topic, "filter", None)
         self.domain = parent.participant.domain_id
         self.peers: list = []
         self.status_conditions: list = []
         self.participant.endpoints.append(self)
+
+    def close(self) -> None:
+        with BUS.lock:
+            self._unmatch_all()
+            if self in BUS.writers:
+                BUS.writers.remove(self)
+            if self in BUS.readers:
+                BUS.readers.remove(self)
+            if self in self.participant.endpoints:
+                self.participant.endpoints.remove(self)
+        BUS.notify()
 
     def _signal(self) -> None:
         for c in self.status_conditions:
@@ -144,6 +281,9 @@ class _Endpoint:
         for p in list(self.peers):
             p.peers.remove(self)
             p._matched_status().current_count -= 1
+            if isinstance(p, _Reader):
+                p._live.alive_count -= 1
+                p._live.alive_count_change -= 1
             p._signal()
         self.peers.clear()
 
@@ -152,6 +292,7 @@ class _Writer(_Endpoint):
     def __init__(self, publisher: Publisher, topic: _Topic, qos=None):
         super().__init__(publisher, topic)
         self.publication_matched_status = _Matched()
+        self.offered_deadline_missed_status = _Deadline()
         self.datawriter_protocol_status = _Protocol()
         self.counts: dict[int, int] = {}
         with BUS.lock:
@@ -173,6 +314,8 @@ class _Writer(_Endpoint):
                 self.counts[id(r)] = n
                 if DROP_EVERY and n % DROP_EVERY == 0:
                     continue
+                if r.filter is not None and not r.filter.matches(data):
+                    continue
                 r.queue.append(dict(data))
                 r.datareader_protocol_status.received_sample_count += 1
         BUS.notify()
@@ -184,6 +327,8 @@ class _Reader(_Endpoint):
         self.subscription_matched_status = _Matched()
         self.datareader_protocol_status = _Protocol()
         self.sample_lost_status = _Lost()
+        self._live = _Liveliness()
+        self.requested_deadline_missed_status = _Deadline()
         self.queue: deque = deque()
         with BUS.lock:
             BUS.readers.append(self)
@@ -194,6 +339,14 @@ class _Reader(_Endpoint):
 
     def _matched_status(self):
         return self.subscription_matched_status
+
+    @property
+    def liveliness_changed_status(self):
+        st = _Liveliness()
+        st.alive_count, st.not_alive_count = self._live.alive_count, self._live.not_alive_count
+        st.alive_count_change, st.not_alive_count_change = self._live.alive_count_change, self._live.not_alive_count_change
+        self._live.alive_count_change = self._live.not_alive_count_change = 0
+        return st
 
     def take(self) -> list:
         with BUS.lock:
@@ -209,6 +362,8 @@ class _Info:
 def _match(w: _Writer, r: _Reader) -> None:
     w.peers.append(r)
     r.peers.append(w)
+    r._live.alive_count += 1
+    r._live.alive_count_change += 1
     for e in (w, r):
         st = e._matched_status()
         st.current_count += 1
@@ -219,8 +374,15 @@ def _match(w: _Writer, r: _Reader) -> None:
 class DynamicData(dict):
     def __init__(self, dyn=None):
         super().__init__()
+        self._fields = set(dyn._members) if getattr(dyn, "_members", None) else None
+
+    def __setitem__(self, key, value):
+        if self._fields is not None and key not in self._fields:
+            raise KeyError(f"no member {key!r} in this type")
+        super().__setitem__(key, value)
 
     Topic = _Topic
+    ContentFilteredTopic = _ContentFilteredTopic
     DataWriter = _Writer
     DataReader = _Reader
 
@@ -253,6 +415,10 @@ class WaitSet:
 
     def attach_condition(self, cond) -> None:
         self.conditions.append(cond)
+
+    def detach_condition(self, cond) -> None:
+        if cond in self.conditions:
+            self.conditions.remove(cond)
 
     def dispatch(self, timeout: Duration) -> None:
         deadline = time.time() + timeout.seconds

@@ -1,0 +1,55 @@
+{
+  "description": "Hub-and-spoke: one central node, N edge nodes. Run with --role hub, or --role edge --node-id K.",
+  "domain_id": 10,
+  "duration_sec": 60,
+  "edges": 4,
+  "hubs": 1,
+  "xml_files": ["../xml/system_types.xml", "../xml/USER_QOS_PROFILES.xml"],
+  "qos_library": "Connext77_Benchmark_Lib",
+  "participant_qos_profile": "Disc_1_Dynamic_Baseline",
+  "area": {"x_min": 0, "x_max": 1000, "y_min": 0, "y_max": 1000, "z_min": 0, "z_max": 100},
+  "streams": [
+    {
+      "topic": "EntityPicture",
+      "type": "GenericDemo::EntitySample",
+      "qos_profile": "QoS_HighRate_Baseline",
+      "publishers": ["hub"],
+      "subscribers": ["edge"],
+      "mode": "periodic",
+      "instances": 200,
+      "rate_hz_per_instance": 10.0,
+      "key_field": "entity_id",
+      "generator": "entities",
+      "content_filter": "pos_x >= %0 AND pos_x < %1",
+      "filter_params": "sector"
+    },
+    {
+      "topic": "UnitStatus",
+      "type": "GenericDemo::UnitStatusSample",
+      "qos_profile": "QoS_Status_Reliable",
+      "publishers": ["edge"],
+      "subscribers": ["hub"],
+      "mode": "periodic",
+      "key": "node",
+      "rate_hz_per_instance": 1.0,
+      "key_field": "unit_id",
+      "generator": "unit_status",
+      "string_pad_fields": {"state_desc": 32}
+    },
+    {
+      "topic": "CentralCommand",
+      "type": "GenericDemo::CommandSample",
+      "qos_profile": "QoS_Command_Reliable",
+      "publishers": ["hub"],
+      "subscribers": ["edge"],
+      "mode": "burst",
+      "at_sec": [10, 25, 45],
+      "count": 10,
+      "interval_ms": 20,
+      "instances": 10,
+      "key_field": "command_id",
+      "generator": "commands",
+      "string_pad_fields": {"payload": 64}
+    }
+  ]
+}

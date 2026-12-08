@@ -1,0 +1,45 @@
+{
+  "description": "The plan document's original scenario: --role pub writes every stream, --role sub reads every stream. CentralCommand uses QoS_Command_Reliable (no deadline) instead of the status profile.",
+  "domain_id": 10,
+  "duration_sec": 60,
+  "xml_files": ["../xml/system_types.xml", "../xml/USER_QOS_PROFILES.xml"],
+  "qos_library": "Connext77_Benchmark_Lib",
+  "participant_qos_profile": "Disc_1_Dynamic_Baseline",
+  "streams": [
+    {
+      "topic": "EntityPicture",
+      "type": "GenericDemo::EntitySample",
+      "qos_profile": "QoS_HighRate_Batched_Compressed",
+      "mode": "periodic",
+      "instances": 200,
+      "rate_hz_per_instance": 10.0,
+      "key_field": "entity_id",
+      "timestamp_field": "timestamp_ns",
+      "content_filter": "pos_x >= 0.0 AND pos_x <= 500.0",
+      "static_fields": {"pos_x": 250.0, "pos_y": 120.0}
+    },
+    {
+      "topic": "UnitStatus",
+      "type": "GenericDemo::UnitStatusSample",
+      "qos_profile": "QoS_Status_Reliable_LowACK",
+      "mode": "periodic",
+      "instances": 4,
+      "rate_hz_per_instance": 1.0,
+      "key_field": "unit_id",
+      "timestamp_field": "timestamp_ns",
+      "string_pad_fields": {"state_desc": 32}
+    },
+    {
+      "topic": "CentralCommand",
+      "type": "GenericDemo::CommandSample",
+      "qos_profile": "QoS_Command_Reliable",
+      "mode": "burst",
+      "at_sec": [10, 25, 45],
+      "count": 10,
+      "interval_ms": 20,
+      "key_field": "command_id",
+      "timestamp_field": "timestamp_ns",
+      "string_pad_fields": {"payload": 64}
+    }
+  ]
+}

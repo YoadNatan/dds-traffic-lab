@@ -1,0 +1,529 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QoS library of the Connext 7.7 LTS traffic demo (connext77/README.md, section 4).
+
+  Every configuration is a profile: switching configuration = choosing other
+  profile names on the runner's command line, never changing code.
+
+    Participant profiles (one Disc_* plus, optionally, Transport_* / Liveliness_*;
+    the runner combines them, e.g. -participant-qos Disc_2_Unicast_Peers,Transport_SHMEM_UDPv4):
+      Disc_1 .. Disc_5   the five discovery modes of phase A
+      Transport_*        UDPv4 / shared memory / Real-Time WAN
+      Liveliness_*       participant liveliness: 7.7 defaults vs tuned
+
+    Endpoint profiles (writer and reader QoS together, one per topic role):
+      QoS_HighRate_*     EntityPicture: batching, compression, filters, multicast
+      QoS_Status_*       UnitStatus: reliability, durability, ACKs, deadline/liveliness
+      QoS_Command_*      CentralCommand
+
+  Checked with the Connext 7.7 XML parser (tests/test_connext77_profiles.py).
+  Changes from the original plan document are marked "CHANGED:".
+
+  No $(ENV_VAR) in this file on purpose: an undefined variable makes Connext
+  reject the whole file. Peers, the CDS address and participant names are set
+  by the runner (-peers, -cds, -node-id) instead.
+-->
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_dds_qos_profiles.xsd">
+
+  <qos_library name="Connext77_Benchmark_Lib">
+
+    <!-- ================= Phase A: discovery modes ================= -->
+
+    <!-- 1. Baseline: Simple Discovery (multicast SPDP + SEDP), no tuning.
+         UDPv4 only, so every byte crosses the network and can be captured.
+         CHANGED: initial_peers is explicit (multicast only), so an
+         NDDS_DISCOVERY_PEERS variable on a host cannot change the baseline. -->
+    <qos_profile name="Disc_1_Dynamic_Baseline" is_default_qos="true">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+        </transport_builtin>
+        <discovery>
+          <initial_peers>
+            <element>builtin.udpv4://239.255.0.1</element>
+          </initial_peers>
+          <multicast_receive_addresses>
+            <element>builtin.udpv4://239.255.0.1</element>
+          </multicast_receive_addresses>
+        </discovery>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- 2. Unicast discovery: a fixed peer list, no multicast.
+         CHANGED: "16@" before the address. Without it Connext only tries
+         participant indexes 0..4 on that host, so a sixth participant on one
+         machine (central node + 5 edge nodes) is never found.
+         The address here is for one machine; the runner replaces the list with
+         -peers 10.0.0.1,10.0.0.2,... (it adds the "N@" itself). -->
+    <qos_profile name="Disc_2_Unicast_Peers" base_name="Disc_1_Dynamic_Baseline">
+      <domain_participant_qos>
+        <discovery>
+          <initial_peers>
+            <element>16@builtin.udpv4://127.0.0.1</element>
+          </initial_peers>
+          <multicast_receive_addresses/>
+        </discovery>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- 3. RTI Cloud Discovery Service (CDS): participants announce themselves
+         only to the CDS, which forwards the announcements. No multicast.
+         Start the service first (connext77/README.md); the runner replaces the
+         address with -cds HOST:PORT. -->
+    <qos_profile name="Disc_3_CloudDiscoveryService" base_name="Disc_1_Dynamic_Baseline">
+      <domain_participant_qos>
+        <discovery>
+          <initial_peers>
+            <element>rtps@udpv4://127.0.0.1:7400</element>
+          </initial_peers>
+          <multicast_receive_addresses/>
+        </discovery>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- 4. "Optimized Endpoint Discovery" (7.7 LTS), as in the plan document.
+         OPEN: this profile only tunes participant liveliness (assert every 10 s,
+         lease 30 s). No QoS setting named "optimized endpoint discovery" exists
+         in the Connext 7.7 parser or Python API we checked; add the 7.7 setting
+         here once RTI's 7.7 documentation names it. Disc_4b below is the newer
+         discovery protocol that 7.7 does have. -->
+    <qos_profile name="Disc_4_Optimized_77" base_name="Disc_1_Dynamic_Baseline">
+      <domain_participant_qos>
+        <discovery_config>
+          <participant_liveliness_assert_period>
+            <sec>10</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_assert_period>
+          <participant_liveliness_lease_duration>
+            <sec>30</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_lease_duration>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- 4b. Simple Discovery Protocol 2.0 (SPDP2 + SEDP), available since Connext 7.0:
+         participant announcements split into a small periodic part and the
+         rest, which reduces periodic discovery bandwidth. Same liveliness as Disc_4. -->
+    <qos_profile name="Disc_4b_SPDP2" base_name="Disc_4_Optimized_77">
+      <domain_participant_qos>
+        <discovery_config>
+          <builtin_discovery_plugins>SDP2</builtin_discovery_plugins>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- 5. Static endpoint discovery: participants are found dynamically (SPDP),
+         endpoints are described in advance in XML, so there is no SEDP traffic.
+         CHANGED: uses Connext's built-in DPSE plugin (SPDP|DPSE), which the 7.7
+         parser accepts, instead of the separate LBED plugin library (rtilbedisc)
+         that ships only with the Limited Bandwidth Plugins add-on (Disc_5b).
+         Needs: the endpoint description file (connext77/gen_configs.py static),
+         a participant name per node and fixed rtps_object_id per endpoint, which
+         the runner sets from the scenario. -->
+    <qos_profile name="Disc_5_Static_DPSE" base_name="Disc_2_Unicast_Peers">
+      <domain_participant_qos>
+        <discovery_config>
+          <builtin_discovery_plugins>SPDP|DPSE</builtin_discovery_plugins>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- 5b. Static endpoint discovery with the LBED plugin, as in the plan document.
+         Needs RTI Limited Bandwidth Plugins (library rtilbedisc on the library
+         path) and its LBEDiscoveryConfig.xml; not part of the Connext pip package.
+         Kept for the license question in the plan's open items. -->
+    <qos_profile name="Disc_5b_Static_LBED_Plugin" base_name="Disc_2_Unicast_Peers">
+      <domain_participant_qos>
+        <discovery_config>
+          <builtin_discovery_plugins>SPDP</builtin_discovery_plugins>
+        </discovery_config>
+        <property>
+          <value>
+            <element>
+              <name>dds.discovery.endpoint.load_plugins</name>
+              <value>dds.discovery.endpoint.lbediscovery</value>
+            </element>
+            <element>
+              <name>dds.discovery.endpoint.lbediscovery.library</name>
+              <value>rtilbedisc</value>
+            </element>
+            <element>
+              <name>dds.discovery.endpoint.lbediscovery.create_function</name>
+              <value>DDS_LBEDiscoveryPlugin_create</value>
+            </element>
+            <element>
+              <name>dds.discovery.endpoint.lbediscovery.config_file</name>
+              <value>LBEDiscoveryConfig.xml</value>
+            </element>
+          </value>
+        </property>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- ================= Participant add-ons (combine with a Disc_* profile) ================= -->
+
+    <!-- UDPv4 only (what Disc_1 already sets; listed for symmetry). -->
+    <qos_profile name="Transport_UDPv4">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+        </transport_builtin>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Shared memory between nodes on the same machine, UDPv4 between machines.
+         Shared-memory traffic is not seen by a network capture. -->
+    <qos_profile name="Transport_SHMEM_UDPv4">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>SHMEM|UDPv4</mask>
+        </transport_builtin>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Real-Time WAN transport. OPEN: needs the WAN license and per-site settings
+         (public addresses, ports) that depend on the customer network. -->
+    <qos_profile name="Transport_UDPv4_WAN">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4_WAN</mask>
+        </transport_builtin>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Participant liveliness with the Connext 7.7 defaults written out
+         (assert every 30 s, lease 100 s): a node that vanishes without saying
+         goodbye is dropped after up to 100 s. -->
+    <qos_profile name="Liveliness_Default_77">
+      <domain_participant_qos>
+        <discovery_config>
+          <participant_liveliness_assert_period>
+            <sec>30</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_assert_period>
+          <participant_liveliness_lease_duration>
+            <sec>100</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_lease_duration>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Tuned participant liveliness: a vanished node is dropped after about 6 s,
+         at the cost of an announcement every 2 s from every participant. -->
+    <qos_profile name="Liveliness_Tuned">
+      <domain_participant_qos>
+        <discovery_config>
+          <participant_liveliness_assert_period>
+            <sec>2</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_assert_period>
+          <participant_liveliness_lease_duration>
+            <sec>6</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_lease_duration>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- ================= Phase B: EntityPicture (high rate) ================= -->
+
+    <!-- Baseline for the high-rate topic: best effort, last value per entity. -->
+    <qos_profile name="QoS_HighRate_Baseline">
+      <datawriter_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- The same topic over reliable delivery: cost of HEARTBEAT/ACKNACK at high rate. -->
+    <qos_profile name="QoS_HighRate_Reliable" base_name="QoS_HighRate_Baseline">
+      <datawriter_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- Batching: samples packed up to 8192 bytes or 10 ms. Fewer packets per
+         second and less CPU, up to 10 ms more latency. -->
+    <qos_profile name="QoS_HighRate_Batched" base_name="QoS_HighRate_Baseline">
+      <datawriter_qos>
+        <batch>
+          <enable>true</enable>
+          <max_data_bytes>8192</max_data_bytes>
+          <max_flush_delay>
+            <sec>0</sec>
+            <nanosec>10000000</nanosec>
+          </max_flush_delay>
+        </batch>
+      </datawriter_qos>
+    </qos_profile>
+
+    <!-- Batching + compression. Compare the three algorithms with the profiles below.
+         CHANGED: the plan's value MASK_LZ4 is rejected by the 7.7 parser (the whole
+         file fails to load); the valid values are LZ4, ZLIB and BZIP2.
+         CHANGED: writer_compression_threshold set to 1024 bytes. The 7.7 default
+         is 8192: nothing smaller is compressed, which would include every
+         EntitySample (65 bytes) and most batches. Whether 7.7 compresses each
+         sample or the whole batch shows in the measurement (user data bytes vs
+         QoS_HighRate_Batched). -->
+    <qos_profile name="QoS_HighRate_Compressed_LZ4" base_name="QoS_HighRate_Batched">
+      <datawriter_qos>
+        <representation>
+          <compression_settings>
+            <compression_ids>LZ4</compression_ids>
+            <writer_compression_threshold>1024</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="QoS_HighRate_Compressed_ZLIB" base_name="QoS_HighRate_Batched">
+      <datawriter_qos>
+        <representation>
+          <compression_settings>
+            <compression_ids>ZLIB</compression_ids>
+            <writer_compression_threshold>1024</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="QoS_HighRate_Compressed_BZIP2" base_name="QoS_HighRate_Batched">
+      <datawriter_qos>
+        <representation>
+          <compression_settings>
+            <compression_ids>BZIP2</compression_ids>
+            <writer_compression_threshold>1024</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+      </datawriter_qos>
+    </qos_profile>
+
+    <!-- Time-based filter: each edge node accepts at most 2 samples per second
+         per entity (minimum_separation 500 ms). -->
+    <qos_profile name="QoS_HighRate_TimeFiltered" base_name="QoS_HighRate_Baseline">
+      <datareader_qos>
+        <time_based_filter>
+          <minimum_separation>
+            <sec>0</sec>
+            <nanosec>500000000</nanosec>
+          </minimum_separation>
+        </time_based_filter>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- Data over multicast: one copy on the network for all edge nodes instead of
+         one unicast copy per edge node (fan-out). The network must route multicast. -->
+    <qos_profile name="QoS_HighRate_Multicast" base_name="QoS_HighRate_Baseline">
+      <datareader_qos>
+        <multicast>
+          <value>
+            <element>
+              <receive_address>239.255.10.1</receive_address>
+            </element>
+          </value>
+        </multicast>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- "All savings together", as in the plan document: batching + LZ4 +
+         time-based filter. Run the runner with -enable-cft as well to add the
+         sector content filter. CHANGED: LZ4 value and threshold, see above. -->
+    <qos_profile name="QoS_HighRate_Batched_Compressed" base_name="QoS_HighRate_Batched">
+      <datawriter_qos>
+        <representation>
+          <compression_settings>
+            <compression_ids>LZ4</compression_ids>
+            <writer_compression_threshold>1024</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+      </datawriter_qos>
+      <datareader_qos>
+        <time_based_filter>
+          <minimum_separation>
+            <sec>0</sec>
+            <nanosec>500000000</nanosec>
+          </minimum_separation>
+        </time_based_filter>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- ================= Phase B: UnitStatus (reliable status) ================= -->
+
+    <!-- Baseline status: reliable, last value per unit kept for late joiners. -->
+    <qos_profile name="QoS_Status_Reliable">
+      <datawriter_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- Volatile: a node that joins late does not get the last status (compare
+         with QoS_Status_Reliable in the join/leave/rejoin demo). -->
+    <qos_profile name="QoS_Status_Volatile" base_name="QoS_Status_Reliable">
+      <datawriter_qos>
+        <durability>
+          <kind>VOLATILE_DURABILITY_QOS</kind>
+        </durability>
+      </datawriter_qos>
+      <datareader_qos>
+        <durability>
+          <kind>VOLATILE_DURABILITY_QOS</kind>
+        </durability>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- Best effort status: no HEARTBEAT/ACKNACK at all, losses are not repaired. -->
+    <qos_profile name="QoS_Status_BestEffort" base_name="QoS_Status_Volatile">
+      <datawriter_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- KEEP_ALL: every status is delivered; a slow reader eventually blocks the
+         writer (bounded by max_samples). -->
+    <qos_profile name="QoS_Status_KeepAll" base_name="QoS_Status_Reliable">
+      <datawriter_qos>
+        <history>
+          <kind>KEEP_ALL_HISTORY_QOS</kind>
+        </history>
+        <resource_limits>
+          <max_samples>1000</max_samples>
+        </resource_limits>
+      </datawriter_qos>
+      <datareader_qos>
+        <history>
+          <kind>KEEP_ALL_HISTORY_QOS</kind>
+        </history>
+        <resource_limits>
+          <max_samples>10000</max_samples>
+        </resource_limits>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- Deadline + liveliness on the status topic, with positive ACKs: detects a
+         silent or vanished edge node within 3 s (deadline) / 5 s (liveliness).
+         Separates the liveliness cost from the ACK saving of the next profile. -->
+    <qos_profile name="QoS_Status_Liveliness_Tuned" base_name="QoS_Status_Reliable">
+      <datawriter_qos>
+        <deadline>
+          <period>
+            <sec>3</sec>
+            <nanosec>0</nanosec>
+          </period>
+        </deadline>
+        <liveliness>
+          <kind>AUTOMATIC_LIVELINESS_QOS</kind>
+          <lease_duration>
+            <sec>5</sec>
+            <nanosec>0</nanosec>
+          </lease_duration>
+        </liveliness>
+      </datawriter_qos>
+      <datareader_qos>
+        <deadline>
+          <period>
+            <sec>3</sec>
+            <nanosec>0</nanosec>
+          </period>
+        </deadline>
+        <liveliness>
+          <kind>AUTOMATIC_LIVELINESS_QOS</kind>
+          <lease_duration>
+            <sec>5</sec>
+            <nanosec>0</nanosec>
+          </lease_duration>
+        </liveliness>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- As in the plan document: reliable + transient local + disable_positive_acks
+         + deadline 3 s + liveliness 5 s. Fewer ACKNACK packets; lost samples are
+         still repaired through NACKs. -->
+    <qos_profile name="QoS_Status_Reliable_LowACK" base_name="QoS_Status_Liveliness_Tuned">
+      <datawriter_qos>
+        <protocol>
+          <disable_positive_acks>true</disable_positive_acks>
+        </protocol>
+      </datawriter_qos>
+      <datareader_qos>
+        <protocol>
+          <disable_positive_acks>true</disable_positive_acks>
+        </protocol>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- ================= CentralCommand ================= -->
+
+    <!-- Commands: reliable, kept for late joiners, last command per command_id.
+         CHANGED: the plan used QoS_Status_Reliable_LowACK for commands too, but
+         its 3 s deadline would report a missed deadline between every burst of an
+         event-driven topic. Commands get their own profile without a deadline. -->
+    <qos_profile name="QoS_Command_Reliable" base_name="QoS_Status_Reliable"/>
+
+    <!-- Commands with disable_positive_acks (fewer ACKNACKs during bursts). -->
+    <qos_profile name="QoS_Command_Reliable_LowACK" base_name="QoS_Command_Reliable">
+      <datawriter_qos>
+        <protocol>
+          <disable_positive_acks>true</disable_positive_acks>
+        </protocol>
+      </datawriter_qos>
+      <datareader_qos>
+        <protocol>
+          <disable_positive_acks>true</disable_positive_acks>
+        </protocol>
+      </datareader_qos>
+    </qos_profile>
+
+  </qos_library>
+</dds>

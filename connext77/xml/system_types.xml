@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Data types of the Connext 7.7 LTS traffic demo, in RTI's XML type format.
+  Same content as ../idl/GenericDemo.idl (tests/test_connext77_types.py checks it).
+  The runner loads this file with QosProvider and creates DynamicData samples,
+  so changing a type needs no code generation.
+-->
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_dds_profiles.xsd">
+  <types>
+    <module name="GenericDemo">
+
+      <enum name="HealthKind">
+        <enumerator name="HEALTH_OK"/>
+        <enumerator name="HEALTH_DEGRADED"/>
+        <enumerator name="HEALTH_FAILED"/>
+      </enum>
+
+      <enum name="OperationalMode">
+        <enumerator name="MODE_STANDBY"/>
+        <enumerator name="MODE_ACTIVE"/>
+        <enumerator name="MODE_MAINTENANCE"/>
+      </enum>
+
+      <enum name="ReadinessKind">
+        <enumerator name="READY"/>
+        <enumerator name="PARTIALLY_READY"/>
+        <enumerator name="NOT_READY"/>
+      </enum>
+
+      <enum name="CommandKind">
+        <enumerator name="CMD_SET_MODE"/>
+        <enumerator name="CMD_SET_READINESS"/>
+        <enumerator name="CMD_REQUEST_STATUS"/>
+        <enumerator name="CMD_NOTICE"/>
+      </enum>
+
+      <struct name="UnitStatusSample" extensibility="final">
+        <member name="unit_id" type="int32" key="true"/>
+        <member name="source_id" type="int32"/>
+        <member name="seq" type="uint32"/>
+        <member name="timestamp_ns" type="int64"/>
+        <member name="health" type="nonBasic" nonBasicTypeName="GenericDemo::HealthKind"/>
+        <member name="mode" type="nonBasic" nonBasicTypeName="GenericDemo::OperationalMode"/>
+        <member name="readiness" type="nonBasic" nonBasicTypeName="GenericDemo::ReadinessKind"/>
+        <member name="resource_pct" type="float32"/>
+        <member name="capacity_pct" type="float32"/>
+        <member name="pos_x" type="float64"/>
+        <member name="pos_y" type="float64"/>
+        <member name="state_desc" type="string" stringMaxLength="64"/>
+      </struct>
+
+      <struct name="CommandSample" extensibility="final">
+        <member name="command_id" type="int32" key="true"/>
+        <member name="source_id" type="int32"/>
+        <member name="seq" type="uint32"/>
+        <member name="timestamp_ns" type="int64"/>
+        <member name="target_unit" type="int32"/>
+        <member name="kind" type="nonBasic" nonBasicTypeName="GenericDemo::CommandKind"/>
+        <member name="central_mode" type="nonBasic" nonBasicTypeName="GenericDemo::OperationalMode"/>
+        <member name="payload" type="string" stringMaxLength="256"/>
+      </struct>
+
+      <struct name="EntitySample" extensibility="final">
+        <member name="entity_id" type="int32" key="true"/>
+        <member name="source_id" type="int32"/>
+        <member name="seq" type="uint32"/>
+        <member name="timestamp_ns" type="int64"/>
+        <member name="pos_x" type="float64"/>
+        <member name="pos_y" type="float64"/>
+        <member name="pos_z" type="float64"/>
+        <member name="vel_x" type="float32"/>
+        <member name="vel_y" type="float32"/>
+        <member name="vel_z" type="float32"/>
+        <member name="classification" type="uint16"/>
+        <member name="identity" type="uint16"/>
+        <member name="quality" type="uint8"/>
+      </struct>
+
+    </module>
+  </types>
+</dds>
