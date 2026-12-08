@@ -17,12 +17,18 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import threading
 import time
 import traceback
 from pathlib import Path
 
+from .model import HEADER_BYTES
 from .util import lat_bucket, read_json, write_json
+
+STATIC_CONFIG_PROPERTY = "dds.discovery.endpoint.lbediscovery.config_file"
+TEXT_ALPHABET = b"0123456789 .,:-ABCDEFGHIJKLMNOPQRSTUVWXYZ"  # text-like: compresses to roughly 60-70%
+PAD_POOL = 16
 
 STATS_PERIOD_S = 1.0
 
@@ -75,6 +81,9 @@ class Node:
         self.dir = run_dir / "nodes" / self.name
         self.log = EventLog(self.dir / "events.jsonl")
         self.topics = plan["model"]["topics"]
+        self.run_dir = run_dir
+        self.payload_fill = (plan.get("variant") or {}).get("payload_fill") or "zeros"
+        self.cpu0: tuple[float, float] | None = None
         timing = plan["timing"]
         self.start_at = start_epoch + float(spec.get("start_offset_sec", 0.0))
         self.end_at = start_epoch + float(timing["duration_sec"])
@@ -117,6 +126,10 @@ class Node:
         self.t0 = _now()
         self.log.write("participant_create_begin")
         pqos = self.prov.participant_qos_from_profile(participant_profile_name(self.name))
+        if self.plan["discovery"]["mode"] in ("static", "static2"):
+            # Static endpoint discovery reads the endpoints of the other nodes from the run's XML. With the
+            # Python API the plugin does not find that file by itself outside the default locations.
+            pqos.property[STATIC_CONFIG_PROPERTY] = str(self.run_dir / self.plan["files"]["xml"])
         self.participant = dds.DomainParticipant(int(self.plan["domain_id"]), pqos)
         self.t_participant = _now()
         self.log.write("participant_created", instance_handle=str(self.participant.instance_handle))
@@ -245,6 +258,17 @@ class Node:
         return handler
 
     # --------------------------------------------------------------- publish
+    def _pads(self, topic: str) -> list[bytes] | None:
+        """Contents of the pad field: zeros (the default, compresses to almost nothing), text-like
+        bytes or random bytes (incompressible). A small pool, reused, keeps the cost per write low."""
+        pad = int(self.topics[topic]["wire_payload_bytes"]) - HEADER_BYTES
+        if self.payload_fill == "zeros" or pad <= 0:
+            return None
+        rng = random.Random(self.spec["src_id"] * 1000 + int(self.topics[topic].get("index", 0)))
+        if self.payload_fill == "random":
+            return [rng.randbytes(pad) for _ in range(PAD_POOL)]
+        return [bytes(rng.choices(TEXT_ALPHABET, k=pad)) for _ in range(PAD_POOL)]
+
     def _periodic(self, topic: str) -> None:
         w, dyn = self.writers[topic]
         t = self.topics[topic]
@@ -252,6 +276,7 @@ class Node:
         rate = instances * float(t["rate_hz"])
         sample = self.dds.DynamicData(dyn)
         sample["src"] = self.spec["src_id"]
+        pads = self._pads(topic)
         start = time.perf_counter()
         wall_start = _now()
         self.target[topic] = int(round(rate * max(self.end_at - wall_start, 0)))
@@ -270,6 +295,8 @@ class Node:
                 seq += 1
                 sample["id"] = (seq - 1) % instances + 1
                 sample["seq"] = seq
+                if pads:
+                    sample["pad"] = pads[seq % PAD_POOL]
                 sample["ts_ns"] = time.time_ns()
                 try:
                     w.write(sample)
@@ -307,6 +334,7 @@ class Node:
         self.target[topic] = count * len(times)
         sample = self.dds.DynamicData(dyn)
         sample["src"] = self.spec["src_id"]
+        pads = self._pads(topic)
         seq = 0
         for x in times:
             wait = node_start + x - _now()
@@ -318,6 +346,8 @@ class Node:
                 seq += 1
                 sample["id"] = (seq - 1) % instances + 1
                 sample["seq"] = seq
+                if pads:
+                    sample["pad"] = pads[seq % PAD_POOL]
                 sample["ts_ns"] = time.time_ns()
                 try:
                     w.write(sample)
@@ -337,6 +367,7 @@ class Node:
             if wait > 0:
                 time.sleep(wait)
             self._create()
+            self.cpu0 = (time.process_time(), _now())
             pubs = []
             for t in self.spec["writes"]:
                 fn = self._periodic if self.topics[t]["pattern"] == "periodic" else self._burst
@@ -423,6 +454,10 @@ class Node:
             "latency_hist_local": {t: h for t, h in self.lat_local.items() if h},
             "latency_hist_remote": {t: h for t, h in self.lat_remote.items() if h},
             "protocol": getattr(self, "protocol", {}),
+            "payload_fill": self.payload_fill,
+            # CPU of the whole process (all its nodes) from the end of set-up to now, in % of one core
+            "process_cpu_pct": None if self.cpu0 is None else
+            100.0 * (time.process_time() - self.cpu0[0]) / max(_now() - self.cpu0[1], 1e-6),
             "errors": self.errors,
         }
         write_json(self.dir / "summary.json", summary)

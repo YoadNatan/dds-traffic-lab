@@ -1,0 +1,65 @@
+# The plan's hub-and-spoke system (connext77/README.md) as a ddslab model:
+# one central node, N edge nodes, the three topics with their serialized sizes
+# (GenericDemo.idl: EntitySample 65 B, UnitStatusSample 101 B and CommandSample
+# 105 B with the scenario's string lengths). ddslab sends opaque samples of the
+# same size, so bandwidth and discovery match; the field contents do not matter
+# here (use payload_fill in the matrix for compression).
+#
+#   ddslab check examples/connext77_system/traffic_model.yaml
+#   ddslab calc  examples/connext77_system/traffic_model.yaml --sweep edge=4:32:4
+#   ddslab run   examples/connext77_system/traffic_model.yaml --matrix examples/connext77_system/matrix_phase_a.yaml --out results/phase_a
+
+system:
+  name: connext77_hub_spoke
+  domain_id: 10
+
+roles:
+  hub:
+    count: 1
+    description: "Central node"
+  edge:
+    count: 4
+    description: "Edge node"
+
+topics:
+  EntityPicture:
+    description: "High-rate picture: 200 entities x 10 Hz, from the central node to every edge node"
+    payload_bytes: 65
+    instances: 200
+    rate_hz: 10
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: best_effort
+    durability: volatile
+    history_depth: 1
+
+  UnitStatus:
+    description: "Periodic status of every edge node, 1 Hz"
+    payload_bytes: 101
+    instances: 1
+    rate_hz: 1
+    publishers: [edge]
+    subscribers: [hub]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  CentralCommand:
+    description: "Commands in bursts: 10 commands 20 ms apart at 10, 25 and 45 s"
+    payload_bytes: 105
+    pattern: burst
+    burst:
+      count: 10
+      interval_ms: 20
+      at_sec: [10, 25, 45]
+    instances: 10
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+network:
+  mtu: 1500
+  link_overhead_bytes: 38
+  budgets_mbps: [1, 2, 10]

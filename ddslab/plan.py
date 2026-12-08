@@ -125,7 +125,12 @@ def build_plan(model: TrafficModel, matrix: Matrix, run: RunSpec) -> dict:
     host_by_name = {h.name: h for h in hosts}
     per_host = {h.name: sum(1 for n in nodes if n.host == h.name) for h in hosts}
     variant = run.variant
-    if variant.discovery_peers == "multicast":
+    if variant.discovery == "cds":
+        # Cloud Discovery Service: every participant announces itself to the service only
+        host, _, port = variant.cds_address.partition(":")
+        initial_peers = [f"rtps@udpv4://{host}:{int(port or 7400)}"]
+        mcast_rx = []
+    elif variant.discovery_peers == "multicast":
         initial_peers = [f"builtin.udpv4://{SPDP_MULTICAST}"]
         mcast_rx = [f"builtin.udpv4://{SPDP_MULTICAST}"]
     else:
@@ -138,6 +143,8 @@ def build_plan(model: TrafficModel, matrix: Matrix, run: RunSpec) -> dict:
         s = settings[t.name]
         s["batching"] = None if s["batching"] is None else {"max_bytes": s["batching"].max_bytes,
                                                             "flush_ms": s["batching"].flush_ms}
+        s["compression"] = None if s["compression"] is None else {"algorithm": s["compression"].algorithm,
+                                                                  "threshold": s["compression"].threshold}
         s["history_depth"] = "all" if s["history_depth"] is None else s["history_depth"]
         s["multicast_address"] = topic_multicast_address(t.index) if s["multicast"] else None
 

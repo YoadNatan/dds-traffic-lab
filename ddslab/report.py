@@ -800,6 +800,22 @@ def _late_role(plan: dict) -> str | None:
     return late[0]["role"] if late else None
 
 
+def _variant_features(vd: dict) -> list[str]:
+    from .matrix import variant_from_dict
+    try:
+        return variant_from_dict(vd).features()
+    except Exception:  # pragma: no cover - an old plan.json
+        return []
+
+
+def _variant_unmodeled(vd: dict) -> list[str]:
+    from .matrix import variant_from_dict
+    try:
+        return variant_from_dict(vd).unmodeled()
+    except Exception:  # pragma: no cover
+        return []
+
+
 def _estimate_for_run(plan: dict, cal) -> float | None:
     """Calculator estimate of the steady window of this run (time-weighted when a
     late joiner enters during the window)."""
@@ -899,9 +915,10 @@ def build_report(results_dir: Path | str, out: Path | str | None = None) -> Path
                          fmt_mbps(st.get("link_mbps")), _pps(st.get("pps")),
                          _secs(su.get("system_all_matched_s")), fmt_bytes(ua.get("discovery_link_bytes")),
                          _secs(lj.get("matched_s")) if lj else "-",
-                         _pct(100.0 * lost / (lost + recv), 2) if (lost + recv) else "-", status])
+                         _pct(100.0 * lost / (lost + recv), 2) if (lost + recv) else "-",
+                         _f((m.get("cpu") or {}).get("process_max_pct"), "{:.0f}%"), status])
         b.append(_table(["ריצה", "וריאנט", "צמתים", "רשת", "Link Mbps", "חבילות/ש'", "עלייה", "Discovery בעלייה",
-                         "צומת מאוחר", "אובדן", "מצב"], rows, [2, 4, 5, 6, 7, 8, 9]))
+                         "צומת מאוחר", "אובדן", "CPU (תהליך מקסימלי)", "מצב"], rows, [2, 4, 5, 6, 7, 8, 9, 10]))
 
     # ---- steady traffic
     if measured:
@@ -1032,9 +1049,12 @@ def build_report(results_dir: Path | str, out: Path | str | None = None) -> Path
             p = r["plan"]
             head = (f"<span class=\"ltr\">{esc(r['id'])}</span> · {esc(p['variant']['name'])} · "
                     f"{_initial_nodes(p)} צמתים · {esc(_net_label(p.get('network')))}")
+            feats = _variant_features(p["variant"])
             body = [f'<p class="note">תפקידים: <span class="ltr">{esc(_counts_label(p["scale"]["counts"]))}</span> · '
                     f"Discovery: {esc(p['discovery']['mode'])}/{esc(p['discovery']['peers'])}"
                     + (f" · {esc(p['variant'].get('description'))}" if p["variant"].get("description") else "") + "</p>"]
+            if feats:
+                body.append(f'<p class="note">הגדרות הווריאנט: <span class="ltr">{esc(" · ".join(feats))}</span></p>')
             if r["note"]:
                 body.append(f"<p>{_status('critical', r['note'])}</p>")
             if r["metrics"]:
@@ -1082,8 +1102,11 @@ def _calc_section(model, matrix, runs: list[dict], merged: dict | None, budgets:
             continue
         meas = ((m.get("steady") or {}).get("total") or {}).get("link_mbps")
         ratio = (meas / (e_cal or e_def)) if (meas and (e_cal or e_def)) else None
+        unmodeled = _variant_unmodeled(p["variant"])
         rows.append([f"<span class=\"ltr\">{esc(r['id'])}</span>", f"{_initial_nodes(p)}", fmt_mbps(e_def),
-                     fmt_mbps(e_cal), fmt_mbps(meas), _f(ratio, "{:.2f}")])
+                     fmt_mbps(e_cal), fmt_mbps(meas), _f(ratio, "{:.2f}")
+                     + (f' <span class="note">(המחשבון לא מחשב: {esc(", ".join(unmodeled))})</span>'
+                        if unmodeled else "")])
         net = p.get("network") or {}
         shaped = any(net.get(k) for k in ("rate_mbit", "delay_ms", "jitter_ms", "loss_pct"))
         vname = p["variant"]["name"]

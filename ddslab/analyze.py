@@ -475,7 +475,11 @@ def build_metrics(run_dir: Path | None, st: CaptureStats | None, plan: dict | No
             "matched_s": s.get("all_matched_s"), "first_sample_s": s.get("first_sample_s", {}),
             "all_sources_s": s.get("all_sources_s", {}), "participant_create_s": s.get("participant_created_s"),
             "incomplete": s.get("incomplete", False), "errors": s.get("errors", [])[:5],
+            "process_cpu_pct": s.get("process_cpu_pct"),
         }
+    cpus = [v["process_cpu_pct"] for v in per_node.values() if v.get("process_cpu_pct") is not None]
+    if cpus:
+        m["cpu"] = {"process_avg_pct": sum(cpus) / len(cpus), "process_max_pct": max(cpus)}
     initial = {k: v for k, v in per_node.items() if not v["late"]}
     if initial:
         done = [v for v in initial.values() if v["matched_s"] is not None and v["start_rel_s"] is not None]

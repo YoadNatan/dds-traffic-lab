@@ -12,8 +12,15 @@ import yaml
 
 from .model import DURABILITY, RELIABILITY, TrafficModel, _Errors, _num
 
-DISCOVERY_MODES = ("sdp", "sdp2", "static", "static2")
+DISCOVERY_MODES = ("sdp", "sdp2", "static", "static2", "cds")
 PEER_MODES = ("unicast", "multicast")
+TRANSPORTS = {"udpv4": "UDPv4", "shmem_udpv4": "SHMEM|UDPv4", "udpv4_wan": "UDPv4_WAN"}
+COMPRESSION_ALGORITHMS = ("LZ4", "ZLIB", "BZIP2")
+PAYLOAD_FILLS = ("zeros", "text", "random")
+CDS_DEFAULT_ADDRESS = "127.0.0.1:7400"
+# QoS a variant sets for every topic, or per topic under "topics:"
+TOPIC_LEVEL = ("reliability", "durability", "history_depth", "batching", "data_multicast", "compression",
+               "disable_positive_acks", "time_based_filter_ms", "deadline_ms", "liveliness_lease_ms")
 RUN_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$")  # no leading "." (no "..")
 
 
@@ -30,6 +37,19 @@ class Batching:
 
 
 @dataclass
+class Compression:
+    algorithm: str = "LZ4"   # LZ4 | ZLIB | BZIP2
+    threshold: int = 1024    # writer_compression_threshold: smaller samples (or batches) are not compressed.
+                             # The Connext default is 8192, which leaves small samples uncompressed.
+
+
+@dataclass
+class ParticipantLiveliness:
+    assert_sec: float = 30.0   # Connext 7.7 defaults: assert every 30 s, lease 100 s
+    lease_sec: float = 100.0
+
+
+@dataclass
 class Variant:
     name: str
     reliability: str | None = None
@@ -37,8 +57,18 @@ class Variant:
     history_depth: int | str | None = None  # int or "all"
     batching: Batching | None = None
     data_multicast: bool | None = None
+    compression: Compression | None = None
+    disable_positive_acks: bool | None = None
+    time_based_filter_ms: float | None = None
+    deadline_ms: float | None = None
+    liveliness_lease_ms: float | None = None
+    topics: dict[str, dict] = field(default_factory=dict)  # per-topic overrides of the keys above
     discovery: str = "sdp"
     discovery_peers: str = "unicast"
+    cds_address: str = CDS_DEFAULT_ADDRESS
+    transport: str = "udpv4"
+    participant_liveliness: ParticipantLiveliness | None = None
+    payload_fill: str = "zeros"
     participant_xml: str = ""
     writer_xml: str = ""
     reader_xml: str = ""
@@ -47,23 +77,121 @@ class Variant:
     def to_dict(self) -> dict:
         return {
             "name": self.name, "reliability": self.reliability, "durability": self.durability,
-            "history_depth": self.history_depth,
-            "batching": None if self.batching is None else {"max_bytes": self.batching.max_bytes,
-                                                            "flush_ms": self.batching.flush_ms},
-            "data_multicast": self.data_multicast, "discovery": self.discovery,
-            "discovery_peers": self.discovery_peers, "participant_xml": self.participant_xml,
-            "writer_xml": self.writer_xml, "reader_xml": self.reader_xml, "description": self.description,
+            "history_depth": self.history_depth, "batching": _batching_dict(self.batching),
+            "data_multicast": self.data_multicast, "compression": _compression_dict(self.compression),
+            "disable_positive_acks": self.disable_positive_acks, "time_based_filter_ms": self.time_based_filter_ms,
+            "deadline_ms": self.deadline_ms, "liveliness_lease_ms": self.liveliness_lease_ms,
+            "topics": {t: _topic_level_dict(o) for t, o in self.topics.items()},
+            "discovery": self.discovery, "discovery_peers": self.discovery_peers, "cds_address": self.cds_address,
+            "transport": self.transport,
+            "participant_liveliness": None if self.participant_liveliness is None else {
+                "assert_sec": self.participant_liveliness.assert_sec,
+                "lease_sec": self.participant_liveliness.lease_sec},
+            "payload_fill": self.payload_fill,
+            "participant_xml": self.participant_xml, "writer_xml": self.writer_xml, "reader_xml": self.reader_xml,
+            "description": self.description,
         }
+
+    def features(self) -> list[str]:
+        """Short labels of what this variant changes, for reports."""
+        out = []
+        if self.discovery != "sdp" or self.discovery_peers != "unicast":
+            out.append(f"discovery {self.discovery}" + (f" @{self.cds_address}" if self.discovery == "cds" else
+                                                         f"/{self.discovery_peers}"))
+        if self.transport != "udpv4":
+            out.append(f"transport {TRANSPORTS[self.transport]}")
+        if self.participant_liveliness:
+            out.append(f"participant liveliness {self.participant_liveliness.assert_sec:g}/"
+                       f"{self.participant_liveliness.lease_sec:g}s")
+        if self.payload_fill != "zeros":
+            out.append(f"payload {self.payload_fill}")
+        out += _topic_level_labels({k: getattr(self, k) for k in TOPIC_LEVEL if getattr(self, k) is not None})
+        for t, o in sorted(self.topics.items()):
+            out += [f"{t}: {x}" for x in _topic_level_labels(o)]
+        return out
+
+    def unmodeled(self) -> list[str]:
+        """Settings the bandwidth calculator does not model (its estimate ignores them)."""
+        levels = [{k: getattr(self, k) for k in TOPIC_LEVEL}] + list(self.topics.values())
+        out = []
+        if any(lv.get("compression") for lv in levels):
+            out.append("compression")
+        if any(lv.get("time_based_filter_ms") for lv in levels):
+            out.append("time-based filter")
+        if any(lv.get("disable_positive_acks") for lv in levels):
+            out.append("disable_positive_acks")
+        if self.discovery == "cds":
+            out.append("Cloud Discovery Service")
+        if self.transport == "shmem_udpv4":
+            out.append("shared memory (not on the wire)")
+        return out
+
+
+def _batching_dict(b: Batching | None) -> dict | None:
+    return None if b is None else {"max_bytes": b.max_bytes, "flush_ms": b.flush_ms}
+
+
+def _compression_dict(c: Compression | None) -> dict | None:
+    return None if c is None else {"algorithm": c.algorithm, "threshold": c.threshold}
+
+
+def _topic_level_dict(o: dict) -> dict:
+    out = dict(o)
+    if "batching" in out:
+        out["batching"] = _batching_dict(out["batching"])
+    if "compression" in out:
+        out["compression"] = _compression_dict(out["compression"])
+    return out
+
+
+def _topic_level_from_dict(d: dict) -> dict:
+    out = dict(d)
+    if out.get("batching"):
+        out["batching"] = Batching(int(out["batching"]["max_bytes"]), float(out["batching"]["flush_ms"]))
+    if out.get("compression"):
+        out["compression"] = Compression(str(out["compression"]["algorithm"]), int(out["compression"]["threshold"]))
+    return out
+
+
+def _topic_level_labels(o: dict) -> list[str]:
+    out = []
+    for k, v in o.items():
+        if k == "batching":
+            out.append("no batching" if v is None else f"batching {v.max_bytes}B/{v.flush_ms:g}ms")
+        elif k == "compression":
+            out.append("no compression" if v is None else f"compression {v.algorithm} >={v.threshold}B")
+        elif k == "disable_positive_acks":
+            out.append("no positive ACKs" if v else "positive ACKs")
+        elif k == "time_based_filter_ms":
+            out.append(f"time-based filter {v:g}ms")
+        elif k == "deadline_ms":
+            out.append(f"deadline {v:g}ms")
+        elif k == "liveliness_lease_ms":
+            out.append(f"liveliness lease {v:g}ms")
+        elif k == "data_multicast":
+            out.append("data multicast" if v else "data unicast")
+        elif k == "history_depth":
+            out.append(f"history {v}")
+        else:
+            out.append(str(v))
+    return out
 
 
 def variant_from_dict(d: dict) -> Variant:
     """Inverse of Variant.to_dict (plan.json -> Variant), used by the report."""
-    b = d.get("batching")
-    return Variant(name=d["name"], reliability=d.get("reliability"), durability=d.get("durability"),
-                   history_depth=d.get("history_depth"),
-                   batching=Batching(int(b["max_bytes"]), float(b["flush_ms"])) if b else None,
-                   data_multicast=d.get("data_multicast"), discovery=d.get("discovery") or "sdp",
-                   discovery_peers=d.get("discovery_peers") or "unicast",
+    lv = _topic_level_from_dict({k: d.get(k) for k in TOPIC_LEVEL})
+    pl = d.get("participant_liveliness")
+    return Variant(name=d["name"], reliability=lv["reliability"], durability=lv["durability"],
+                   history_depth=lv["history_depth"], batching=lv["batching"] or None,
+                   data_multicast=lv["data_multicast"], compression=lv["compression"] or None,
+                   disable_positive_acks=lv["disable_positive_acks"], time_based_filter_ms=lv["time_based_filter_ms"],
+                   deadline_ms=lv["deadline_ms"], liveliness_lease_ms=lv["liveliness_lease_ms"],
+                   topics={t: _topic_level_from_dict(o) for t, o in (d.get("topics") or {}).items()},
+                   discovery=d.get("discovery") or "sdp", discovery_peers=d.get("discovery_peers") or "unicast",
+                   cds_address=d.get("cds_address") or CDS_DEFAULT_ADDRESS, transport=d.get("transport") or "udpv4",
+                   participant_liveliness=ParticipantLiveliness(float(pl["assert_sec"]), float(pl["lease_sec"]))
+                   if pl else None,
+                   payload_fill=d.get("payload_fill") or "zeros",
                    participant_xml=d.get("participant_xml") or "", writer_xml=d.get("writer_xml") or "",
                    reader_xml=d.get("reader_xml") or "", description=d.get("description") or "")
 
@@ -176,8 +304,9 @@ class Matrix:
 
 _TOP = {"duration_sec", "warmup_sec", "linger_sec", "start_spread_ms", "nodes_per_process", "late_joiner",
         "variants", "scales", "networks", "hosts", "capture"}
-_VARIANT = {"name", "reliability", "durability", "history_depth", "batching", "data_multicast", "discovery",
-            "discovery_peers", "participant_xml", "writer_xml", "reader_xml", "description"}
+_VARIANT = set(TOPIC_LEVEL) | {"name", "topics", "discovery", "discovery_peers", "cds_address", "transport",
+                               "participant_liveliness", "payload_fill", "participant_xml", "writer_xml",
+                               "reader_xml", "description"}
 _SCALE = {"name", "counts", "factor"}
 _NET = {"name", "rate_mbit", "delay_ms", "jitter_ms", "loss_pct", "limit_pkts"}
 _HOST = {"name", "address", "agent", "roles", "capture_iface", "netem_dev"}
@@ -204,6 +333,73 @@ def _named_list(errs: _Errors, where: str, raw: Any) -> list[dict]:
             errs.add(f"{where}[{i}].name", f"duplicate name '{n}'")
         seen.add(n)
         out.append(item)
+    return out
+
+
+def _topic_level(errs: _Errors, w: str, v: dict) -> dict:
+    """Parse the QoS keys a variant sets for every topic (or one topic under topics:). Returns only the
+    keys present; batching / compression false give None (switched off)."""
+    out: dict = {}
+    if v.get("reliability") is not None:
+        if v["reliability"] not in RELIABILITY:
+            errs.add(f"{w}.reliability", f"must be one of {', '.join(RELIABILITY)}")
+        out["reliability"] = v["reliability"]
+    if v.get("durability") is not None:
+        if v["durability"] not in DURABILITY:
+            errs.add(f"{w}.durability", f"must be one of {', '.join(DURABILITY)}")
+        out["durability"] = v["durability"]
+    if v.get("history_depth") is not None:
+        hd = v["history_depth"]
+        if isinstance(hd, str) and hd.lower() == "all":
+            out["history_depth"] = "all"
+        else:
+            out["history_depth"] = _num(errs, f"{w}.history_depth", hd, kind=int, minimum=1, default=1)
+    if "batching" in v:
+        b = v["batching"]
+        if b in (None, False):
+            out["batching"] = None
+        else:
+            if b is True:
+                b = {}
+            if not isinstance(b, dict):
+                errs.add(f"{w}.batching", "must be a mapping {max_bytes, flush_ms} or false")
+            else:
+                errs.unknown_keys(f"{w}.batching", b, {"max_bytes", "flush_ms"})
+                out["batching"] = Batching(
+                    int(_num(errs, f"{w}.batching.max_bytes", b.get("max_bytes", 8192), kind=int, minimum=64,
+                             maximum=65000, default=8192)),
+                    float(_num(errs, f"{w}.batching.flush_ms", b.get("flush_ms", 10), minimum=0, maximum=10000,
+                               default=10.0)))
+    if v.get("data_multicast") is not None:
+        if not isinstance(v["data_multicast"], bool):
+            errs.add(f"{w}.data_multicast", "must be true or false")
+        out["data_multicast"] = bool(v["data_multicast"])
+    if "compression" in v:
+        c = v["compression"]
+        if c in (None, False):
+            out["compression"] = None
+        else:
+            if isinstance(c, str):
+                c = {"algorithm": c}
+            if c is True:
+                c = {}
+            if not isinstance(c, dict):
+                errs.add(f"{w}.compression", "must be LZ4 / ZLIB / BZIP2, a mapping {algorithm, threshold} or false")
+            else:
+                errs.unknown_keys(f"{w}.compression", c, {"algorithm", "threshold"})
+                alg = str(c.get("algorithm", "LZ4")).upper()
+                if alg not in COMPRESSION_ALGORITHMS:
+                    errs.add(f"{w}.compression.algorithm", f"must be one of {', '.join(COMPRESSION_ALGORITHMS)}")
+                out["compression"] = Compression(alg, int(_num(errs, f"{w}.compression.threshold",
+                                                               c.get("threshold", 1024), kind=int, minimum=0,
+                                                               maximum=1 << 30, default=1024)))
+    if v.get("disable_positive_acks") is not None:
+        if not isinstance(v["disable_positive_acks"], bool):
+            errs.add(f"{w}.disable_positive_acks", "must be true or false")
+        out["disable_positive_acks"] = bool(v["disable_positive_acks"])
+    for k in ("time_based_filter_ms", "deadline_ms", "liveliness_lease_ms"):
+        if v.get(k) is not None:
+            out[k] = _num(errs, f"{w}.{k}", v[k], minimum=0, maximum=86_400_000, default=0.0)
     return out
 
 
@@ -243,37 +439,48 @@ def parse_matrix(data: Any, model: TrafficModel, source: str | None = None) -> M
         w = f"variants[{i}]({v['name']})"
         errs.unknown_keys(w, v, _VARIANT)
         var = Variant(name=str(v["name"]), description=str(v.get("description", "")))
-        if v.get("reliability") is not None:
-            if v["reliability"] not in RELIABILITY:
-                errs.add(f"{w}.reliability", f"must be one of {', '.join(RELIABILITY)}")
-            var.reliability = v["reliability"]
-        if v.get("durability") is not None:
-            if v["durability"] not in DURABILITY:
-                errs.add(f"{w}.durability", f"must be one of {', '.join(DURABILITY)}")
-            var.durability = v["durability"]
-        if v.get("history_depth") is not None:
-            hd = v["history_depth"]
-            if isinstance(hd, str) and hd.lower() == "all":
-                var.history_depth = "all"
+        for k, val in _topic_level(errs, w, v).items():
+            setattr(var, k, val)
+        tov = v.get("topics")
+        if tov is not None:
+            if not isinstance(tov, dict):
+                errs.add(f"{w}.topics", "must be a mapping topic -> settings")
             else:
-                var.history_depth = _num(errs, f"{w}.history_depth", hd, kind=int, minimum=1, default=1)
-        b = v.get("batching")
-        if b not in (None, False):
-            if b is True:
-                b = {}
-            if not isinstance(b, dict):
-                errs.add(f"{w}.batching", "must be a mapping {max_bytes, flush_ms} or false")
+                for tname, o in tov.items():
+                    if tname not in model.topics:
+                        errs.add(f"{w}.topics", f"unknown topic {tname!r}")
+                        continue
+                    if not isinstance(o, dict):
+                        errs.add(f"{w}.topics.{tname}", "must be a mapping")
+                        continue
+                    errs.unknown_keys(f"{w}.topics.{tname}", o, set(TOPIC_LEVEL))
+                    var.topics[str(tname)] = _topic_level(errs, f"{w}.topics.{tname}", o)
+        tr = str(v.get("transport", "udpv4")).lower()
+        if tr not in TRANSPORTS:
+            errs.add(f"{w}.transport", f"must be one of {', '.join(TRANSPORTS)}")
+        var.transport = tr
+        fill = str(v.get("payload_fill", "zeros"))
+        if fill not in PAYLOAD_FILLS:
+            errs.add(f"{w}.payload_fill", f"must be one of {', '.join(PAYLOAD_FILLS)}")
+        var.payload_fill = fill
+        pl = v.get("participant_liveliness")
+        if pl is not None:
+            if not isinstance(pl, dict):
+                errs.add(f"{w}.participant_liveliness", "must be a mapping {assert_sec, lease_sec}")
             else:
-                errs.unknown_keys(f"{w}.batching", b, {"max_bytes", "flush_ms"})
-                var.batching = Batching(
-                    int(_num(errs, f"{w}.batching.max_bytes", b.get("max_bytes", 8192), kind=int, minimum=64,
-                             maximum=65000, default=8192)),
-                    float(_num(errs, f"{w}.batching.flush_ms", b.get("flush_ms", 10), minimum=0, maximum=10000,
-                               default=10.0)))
-        if v.get("data_multicast") is not None:
-            if not isinstance(v["data_multicast"], bool):
-                errs.add(f"{w}.data_multicast", "must be true or false")
-            var.data_multicast = bool(v["data_multicast"])
+                errs.unknown_keys(f"{w}.participant_liveliness", pl, {"assert_sec", "lease_sec"})
+                a = _num(errs, f"{w}.participant_liveliness.assert_sec", pl.get("assert_sec", 30), minimum=0.01,
+                         maximum=86400, default=30.0)
+                ls = _num(errs, f"{w}.participant_liveliness.lease_sec", pl.get("lease_sec", 100), minimum=0.01,
+                          maximum=86400, default=100.0)
+                if a is not None and ls is not None and a >= ls:
+                    errs.add(f"{w}.participant_liveliness", "assert_sec must be shorter than lease_sec")
+                var.participant_liveliness = ParticipantLiveliness(float(a or 30), float(ls or 100))
+        if v.get("cds_address") is not None:
+            addr = str(v["cds_address"])
+            if not re.match(r"^[A-Za-z0-9_.-]+(:\d{1,5})?$", addr):
+                errs.add(f"{w}.cds_address", "must look like HOST or HOST:PORT")
+            var.cds_address = addr if ":" in addr else f"{addr}:7400"
         disc = str(v.get("discovery", "sdp"))
         if disc not in DISCOVERY_MODES:
             errs.add(f"{w}.discovery", f"must be one of {', '.join(DISCOVERY_MODES)}")
@@ -391,17 +598,27 @@ def load_matrix(path: str | Path | None, model: TrafficModel) -> Matrix:
 
 
 def effective_topic_settings(model: TrafficModel, variant: Variant) -> dict[str, dict]:
-    """Per-topic QoS after variant overrides (used by both XML generator and calculator)."""
+    """Per-topic QoS after variant overrides (used by both XML generator and calculator):
+    the model's topic, then the variant's settings for every topic, then the variant's
+    settings for this topic (topics:)."""
     out = {}
     for t in model.topics.values():
-        hd = t.history_depth
-        if variant.history_depth is not None:
-            hd = None if variant.history_depth == "all" else int(variant.history_depth)
+        lv = {k: getattr(variant, k) for k in TOPIC_LEVEL if getattr(variant, k) is not None}
+        if variant.batching is None:
+            lv.pop("batching", None)
+        lv.update(variant.topics.get(t.name, {}))
+        hd = lv.get("history_depth", t.history_depth)
+        hd = None if hd in ("all", None) else int(hd)  # None = KEEP_ALL
         out[t.name] = {
-            "reliability": variant.reliability or t.reliability,
-            "durability": variant.durability or t.durability,
+            "reliability": lv.get("reliability") or t.reliability,
+            "durability": lv.get("durability") or t.durability,
             "history_depth": hd,
-            "multicast": t.multicast if variant.data_multicast is None else variant.data_multicast,
-            "batching": variant.batching,
+            "multicast": lv["data_multicast"] if lv.get("data_multicast") is not None else t.multicast,
+            "batching": lv.get("batching"),
+            "compression": lv.get("compression"),
+            "disable_positive_acks": bool(lv.get("disable_positive_acks")),
+            "time_based_filter_ms": lv.get("time_based_filter_ms") or None,
+            "deadline_ms": lv.get("deadline_ms") or None,
+            "liveliness_lease_ms": lv.get("liveliness_lease_ms") or None,
         }
     return out

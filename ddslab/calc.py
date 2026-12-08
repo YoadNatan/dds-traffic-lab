@@ -187,7 +187,7 @@ def discovery_estimate(model: TrafficModel, variant: Variant, counts: dict[str, 
     spdp_start = spdp.times(per_node_startup * n) if n > 1 else Flow()
     steady_node = spdp.times(dest / cal.spdp_period_s) if n > 1 else Flow()
     sedp_start = Flow()
-    if variant.discovery in ("sdp", "sdp2") and n > 1:
+    if variant.discovery in ("sdp", "sdp2", "cds") and n > 1:  # cds: SEDP runs peer to peer
         endpoints = sum(counts.get(r, 0) * model.endpoints_of(r) for r in model.roles)
         sedp_start.add(_sedp_msgs(endpoints * (n - 1), cal, net))
         sedp_start.add(_ctrl_msg(cal, net).times(cal.sedp_control_msgs_per_pair * n * (n - 1)))
@@ -215,7 +215,7 @@ def late_join_estimate(model: TrafficModel, variant: Variant, counts: dict[str, 
     dest_new = 1 if multicast else n
     spdp_flow = spdp.times(cal.spdp_initial_announcements * dest_new + 2 * cal.spdp_new_remote_announcements * n)
     sedp = Flow()
-    if variant.discovery in ("sdp", "sdp2"):
+    if variant.discovery in ("sdp", "sdp2", "cds"):
         existing_endpoints = sum(counts.get(r, 0) * model.endpoints_of(r) for r in model.roles)
         sedp.add(_sedp_msgs(model.endpoints_of(role) * n + existing_endpoints, cal, net))
         sedp.add(_ctrl_msg(cal, net).times(cal.sedp_control_msgs_per_pair * 2 * n))

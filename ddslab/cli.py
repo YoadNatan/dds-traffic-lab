@@ -192,6 +192,10 @@ def cmd_calc(a) -> int:
     if any(r.discovery_mode in ("sdp2", "static2") for r in results):
         from .calc import SPDP2_NOTE
         print("Note: " + SPDP2_NOTE)
+    unmodeled = {v.name: v.unmodeled() for v in variants if v.unmodeled()}
+    if unmodeled:
+        print("Not in these estimates (measure with `ddslab run`): "
+              + "; ".join(f"{name}: {', '.join(u)}" for name, u in unmodeled.items()) + ".")
     if a.json:
         write_json(a.json, {"calibration": cal.to_dict(), "results": [r.to_dict() for r in results]})
         print(f"wrote {a.json}")

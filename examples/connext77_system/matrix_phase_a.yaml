@@ -1,0 +1,50 @@
+# Phase A of the plan: the discovery modes, each at a growing number of edge
+# nodes. Measured per run: discovery bytes and time to full discovery.
+#
+#   ddslab run examples/connext77_system/traffic_model.yaml --matrix examples/connext77_system/matrix_phase_a.yaml --out results/phase_a
+#   ddslab report results/phase_a
+#
+# cds needs RTI Cloud Discovery Service running at cds_address before the run:
+#   python connext77/gen_configs.py cds && rticlouddiscoveryservice -cfgFile connext77/generated/cds.xml -cfgName Connext77_CDS
+# "Optimized endpoint discovery (new in 7.7)": no 7.7 setting by that name was found
+# (see connext77/README.md); sdp2 (SPDP2, smaller participant announcements) is the
+# closest built-in option and is measured in its place until RTI names the feature.
+
+duration_sec: 30
+warmup_sec: 10
+linger_sec: 3
+start_spread_ms: 0            # every node starts together: the hard case for discovery
+
+variants:
+  - name: dynamic_multicast
+    description: "1. Simple discovery as shipped: multicast SPDP + SEDP"
+    discovery: sdp
+    discovery_peers: multicast
+  - name: dynamic_unicast
+    description: "2. initial_peers list, no multicast"
+    discovery: sdp
+    discovery_peers: unicast
+  - name: cds
+    description: "3. Cloud Discovery Service as the only peer"
+    discovery: cds
+    cds_address: 127.0.0.1:7400
+  - name: spdp2
+    description: "4. SPDP2 (candidate for the 7.7 optimized discovery)"
+    discovery: sdp2
+  - name: static_endpoints
+    description: "5. Static endpoint discovery (DPSE): no SEDP on the wire"
+    discovery: static
+
+scales:
+  - name: edges_4
+    counts: {edge: 4}
+  - name: edges_8
+    counts: {edge: 8}
+  - name: edges_16
+    counts: {edge: 16}
+  - name: edges_32
+    counts: {edge: 32}
+
+capture:
+  enabled: true
+  iface: lo

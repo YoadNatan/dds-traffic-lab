@@ -1,0 +1,114 @@
+# Phase B of the plan: bandwidth features, compared in steady state. To run
+# them over another discovery mode, add e.g. "discovery: static" to every
+# variant (or copy the file once per mode).
+#
+#   ddslab run examples/connext77_system/traffic_model.yaml --matrix examples/connext77_system/matrix_phase_b.yaml --out results/phase_b
+#   ddslab report results/phase_b
+#
+# A late edge node joins at 30 s: with transient_local it receives the last
+# status and commands at once, with volatile it does not.
+
+duration_sec: 60
+warmup_sec: 10
+linger_sec: 3
+
+late_joiner:
+  role: edge
+  at_sec: 30
+
+variants:
+  - name: baseline
+    description: "The model as is"
+    payload_fill: text
+
+  - name: batching
+    description: "EntityPicture samples packed into batches"
+    payload_fill: text
+    topics:
+      EntityPicture: {batching: {max_bytes: 8192, flush_ms: 10}}
+
+  - name: lz4
+    description: "Batching + LZ4 compression of EntityPicture"
+    payload_fill: text
+    topics:
+      EntityPicture: {batching: {max_bytes: 8192, flush_ms: 10}, compression: {algorithm: LZ4, threshold: 1024}}
+  - name: zlib
+    payload_fill: text
+    topics:
+      EntityPicture: {batching: {max_bytes: 8192, flush_ms: 10}, compression: {algorithm: ZLIB, threshold: 1024}}
+  - name: bzip2
+    payload_fill: text
+    topics:
+      EntityPicture: {batching: {max_bytes: 8192, flush_ms: 10}, compression: {algorithm: BZIP2, threshold: 1024}}
+  - name: lz4_random_payload
+    description: "LZ4 on incompressible data: the CPU cost without the gain"
+    payload_fill: random
+    topics:
+      EntityPicture: {batching: {max_bytes: 8192, flush_ms: 10}, compression: {algorithm: LZ4, threshold: 1024}}
+
+  - name: entity_reliable
+    description: "EntityPicture reliable instead of best effort"
+    payload_fill: text
+    topics:
+      EntityPicture: {reliability: reliable}
+
+  - name: status_keep_all
+    payload_fill: text
+    topics:
+      UnitStatus: {history_depth: all}
+
+  - name: volatile
+    description: "Status and commands volatile: the late edge node gets no history"
+    payload_fill: text
+    topics:
+      UnitStatus: {durability: volatile}
+      CentralCommand: {durability: volatile}
+
+  - name: no_positive_acks
+    description: "disable_positive_acks on the reliable topics"
+    payload_fill: text
+    topics:
+      UnitStatus: {disable_positive_acks: true}
+      CentralCommand: {disable_positive_acks: true}
+
+  - name: time_filter
+    description: "Every edge node takes at most 2 EntityPicture samples per second and entity"
+    payload_fill: text
+    topics:
+      EntityPicture: {time_based_filter_ms: 500}
+
+  - name: liveliness_tuned
+    description: "Faster failure detection: deadline 3 s, liveliness 5 s, participant lease 6 s"
+    payload_fill: text
+    participant_liveliness: {assert_sec: 2, lease_sec: 6}
+    topics:
+      UnitStatus: {deadline_ms: 3000, liveliness_lease_ms: 5000}
+
+  - name: entity_multicast
+    description: "EntityPicture to every edge node in one multicast packet"
+    payload_fill: text
+    topics:
+      EntityPicture: {data_multicast: true}
+
+  - name: shmem
+    description: "Shared memory between nodes of one machine (that traffic is not on the wire: compare CPU and latency)"
+    payload_fill: text
+    transport: shmem_udpv4
+
+  - name: optimized
+    description: "Batching + LZ4 + time filter + no positive ACKs together"
+    payload_fill: text
+    topics:
+      EntityPicture: {batching: {max_bytes: 8192, flush_ms: 10}, compression: LZ4, time_based_filter_ms: 500}
+      UnitStatus: {disable_positive_acks: true}
+
+networks:
+  - name: unshaped
+  - name: narrow_2m
+    rate_mbit: 2
+    delay_ms: 50
+    loss_pct: 1
+
+capture:
+  enabled: true
+  iface: lo

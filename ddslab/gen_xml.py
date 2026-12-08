@@ -9,6 +9,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .matrix import TRANSPORTS
 from .model import HEADER_BYTES
 
 LIB = "ddslab"
@@ -17,6 +18,7 @@ PARTICIPANT_LIB = "ddslab_participants"
 
 DISCOVERY_MASKS = {
     "sdp": "SDP",          # SPDP + SEDP (Connext default)
+    "cds": "SDP",          # SPDP + SEDP, with the Cloud Discovery Service as the only initial peer
     "sdp2": "SDP2",        # SPDP2 + SEDP
     "static": "SPDP|DPSE",  # dynamic participants, static endpoints (no SEDP)
     "static2": "SPDP2|DPSE",
@@ -89,13 +91,25 @@ def _history(parent: ET.Element, depth, *, writer: bool) -> None:
         _sub(hist, "depth", int(depth))
 
 
+def _common_endpoint_qos(parent: ET.Element, s: dict) -> None:
+    """Deadline and liveliness: the same on both sides (a reader must not ask for less than the writer offers)."""
+    if s.get("deadline_ms"):
+        dl = _sub(parent, "deadline")
+        _duration(dl, "period", float(s["deadline_ms"]) / 1000.0)
+    if s.get("liveliness_lease_ms"):
+        lv = _sub(parent, "liveliness")
+        _sub(lv, "kind", "AUTOMATIC_LIVELINESS_QOS")
+        _duration(lv, "lease_duration", float(s["liveliness_lease_ms"]) / 1000.0)
+
+
 def _participant_base(lib: ET.Element, plan: dict) -> None:
     variant = plan["variant"]
     disc = plan["discovery"]
     prof = _sub(lib, "qos_profile", name="participant_base")
     pq = _sub(prof, "domain_participant_qos")
     tb = _sub(pq, "transport_builtin")
-    _sub(tb, "mask", "UDPv4")  # no shared memory: every byte goes through UDP and can be captured
+    # UDPv4 by default, no shared memory: every byte goes through UDP and can be captured
+    _sub(tb, "mask", TRANSPORTS[variant.get("transport") or "udpv4"])
     d = _sub(pq, "discovery")
     ip = _sub(d, "initial_peers")
     for peer in disc["initial_peers"]:
@@ -105,6 +119,10 @@ def _participant_base(lib: ET.Element, plan: dict) -> None:
         _sub(mra, "element", a)
     dc = _sub(pq, "discovery_config")
     _sub(dc, "builtin_discovery_plugins", DISCOVERY_MASKS[variant["discovery"]])
+    pl = variant.get("participant_liveliness")
+    if pl:
+        _duration(dc, "participant_liveliness_assert_period", float(pl["assert_sec"]))
+        _duration(dc, "participant_liveliness_lease_duration", float(pl["lease_sec"]))
     _raw(pq, variant.get("participant_xml", ""), f"variant {variant['name']}.participant_xml")
 
 
@@ -132,6 +150,14 @@ def _topic_profiles(lib: ET.Element, plan: dict) -> None:
         _history(w, s["history_depth"], writer=True)
         proto = _sub(w, "protocol")
         _sub(proto, "rtps_object_id", t["writer_object_id"])
+        if s.get("disable_positive_acks"):
+            _sub(proto, "disable_positive_acks", "true")
+        _common_endpoint_qos(w, s)
+        if s.get("compression"):
+            rep = _sub(w, "representation")
+            cs = _sub(rep, "compression_settings")
+            _sub(cs, "compression_ids", s["compression"]["algorithm"])
+            _sub(cs, "writer_compression_threshold", int(s["compression"]["threshold"]))
         if s["batching"]:
             b = _sub(w, "batch")
             _sub(b, "enable", "true")
@@ -147,6 +173,12 @@ def _topic_profiles(lib: ET.Element, plan: dict) -> None:
         _history(r, s["history_depth"], writer=False)
         proto = _sub(r, "protocol")
         _sub(proto, "rtps_object_id", t["reader_object_id"])
+        if s.get("disable_positive_acks"):
+            _sub(proto, "disable_positive_acks", "true")
+        _common_endpoint_qos(r, s)
+        if s.get("time_based_filter_ms"):
+            tbf = _sub(r, "time_based_filter")
+            _duration(tbf, "minimum_separation", float(s["time_based_filter_ms"]) / 1000.0)
         if s.get("multicast_address"):
             mc = _sub(r, "multicast")
             val = _sub(mc, "value")
@@ -236,6 +268,7 @@ def validate_with_connext(xml_path: Path, plan: dict) -> list[str]:
             want_batch = bool(s["batching"])
             if bool(wq.batch.enable) != want_batch:
                 problems.append(f"topic {name}: batching enable={wq.batch.enable}, expected {want_batch}")
+            problems += _check_topic_extras(dds, name, s, wq, rq)
         except Exception as e:  # pragma: no cover
             problems.append(f"topic {name} QoS: {e}")
     for n in plan["nodes"]:
@@ -247,6 +280,56 @@ def validate_with_connext(xml_path: Path, plan: dict) -> list[str]:
                 problems.append(f"node {n['name']}: participant_id not applied")
             if list(pq.discovery.initial_peers) != plan["discovery"]["initial_peers"]:
                 problems.append(f"node {n['name']}: initial_peers differ")
+            want_mask = TRANSPORTS[plan["variant"].get("transport") or "udpv4"]
+            if _mask_bits(pq.transport_builtin.mask) != _mask_bits(_transport_mask(dds, want_mask)):
+                problems.append(f"node {n['name']}: transport mask {pq.transport_builtin.mask} != {want_mask}")
+            pl = plan["variant"].get("participant_liveliness")
+            if pl:
+                dc = pq.discovery_config
+                got = (_secs(dc.participant_liveliness_assert_period), _secs(dc.participant_liveliness_lease_duration))
+                if got != (float(pl["assert_sec"]), float(pl["lease_sec"])):
+                    problems.append(f"node {n['name']}: participant liveliness {got} not applied")
         except Exception as e:  # pragma: no cover
             problems.append(f"node {n['name']} QoS: {e}")
+    return problems
+
+
+def _secs(d) -> float:
+    return round(d.sec + d.nanosec / 1e9, 6)
+
+
+def _mask_bits(m) -> str:
+    return str(m)
+
+
+def _transport_mask(dds, text: str):
+    """The mask the XML text stands for (SHMEM|UDPv4 ...), built from the API's flags."""
+    out = None
+    for part in text.split("|"):
+        flag = getattr(dds.TransportBuiltinMask, part)
+        out = flag if out is None else out | flag
+    return out
+
+
+def _check_topic_extras(dds, name: str, s: dict, wq, rq) -> list[str]:
+    """The phase B settings, as the real parser applied them."""
+    problems = []
+    comp = s.get("compression")
+    ids = str(wq.data_representation.compression_settings.compression_ids)
+    want_ids = {None: 0, "ZLIB": 1, "BZIP2": 2, "LZ4": 4}[comp["algorithm"] if comp else None]
+    if int(ids, 2) != want_ids:
+        problems.append(f"topic {name}: compression ids {ids}, expected {comp}")
+    if comp and wq.data_representation.compression_settings.writer_compression_threshold != int(comp["threshold"]):
+        problems.append(f"topic {name}: compression threshold not applied")
+    for side, q in (("writer", wq), ("reader", rq)):
+        if bool(q.protocol.disable_positive_acks) != bool(s.get("disable_positive_acks")):
+            problems.append(f"topic {name}: {side} disable_positive_acks not applied")
+        if s.get("deadline_ms") and _secs(q.deadline.period) != round(float(s["deadline_ms"]) / 1000.0, 6):
+            problems.append(f"topic {name}: {side} deadline not applied")
+        if s.get("liveliness_lease_ms") and \
+                _secs(q.liveliness.lease_duration) != round(float(s["liveliness_lease_ms"]) / 1000.0, 6):
+            problems.append(f"topic {name}: {side} liveliness lease not applied")
+    tbf = _secs(rq.time_based_filter.minimum_separation)
+    if tbf != round(float(s.get("time_based_filter_ms") or 0) / 1000.0, 6):
+        problems.append(f"topic {name}: time-based filter {tbf}s not applied")
     return problems
