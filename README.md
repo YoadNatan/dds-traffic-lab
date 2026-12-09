@@ -29,6 +29,8 @@
 
 מטריצות המדידה של אותה מערכת נמצאות ב-`examples/connext77_system/`.
 
+**שלוש רמות עומס:** [`examples/load_levels/`](examples/load_levels/README.md) מגדירה עומס קטן, בינוני וגדול על מערכת גנרית. כל רמה נמדדת עם Static Discovery ועם Discovery דינמי, כולל מצטרף מאוחר וניטור התעבורה.
+
 ## התקנה
 
 צריך Python 3.9 ומעלה. החבילה `rti.connext` בגרסה 7.7 צריכה Python 3.10 ומעלה. ב-Linux:
@@ -298,7 +300,7 @@ ddslab perftest traffic_model.yaml --topic Status
 | `ddslab/capture.py`, `netem.py` | הקלטה והגבלת רשת |
 | `ddslab/pcapio.py`, `rtps.py`, `analyze.py` | קריאת הקלטות, פענוח RTPS ומדדים |
 | `ddslab/report.py` | דוחות HTML (עברית, מצב בהיר/כהה, טבלה מתחת לכל גרף) |
-| `examples/` | רשת רדיו צרה; הרצה על כמה מחשבים; מערכת Connext 7.7 (`connext77_system`) |
+| `examples/` | רשת רדיו צרה; הרצה על כמה מחשבים; מערכת Connext 7.7 (`connext77_system`); שלוש רמות עומס (`load_levels`) |
 | `connext77/` | ערכת Connext 7.7: מריץ גנרי, פרופילים, Discovery סטטי ו-CDS, תסריטי הדגמה, מסנני Wireshark |
 
 ## פיתוח ובדיקות

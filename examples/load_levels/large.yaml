@@ -1,0 +1,75 @@
+# עומס גדול: צומת מרכזי אחד ו-16 צמתי קצה.
+# המספרים הם הנחת פתיחה גנרית, לא נתונים של מערכת אמיתית. כשיהיו נתונים, מעדכנים
+# payload_bytes, instances, rate_hz ומספר הצמתים, והשאר נשאר כמו שהוא.
+# ברמה הזאת הצומת המרכזי כותב 10,000 דגימות בשנייה. על מחשב אחד ייתכן שמחולל העומס
+# לא יעמוד בזה: בדקו בדוח את עמודת "מהיעד", ואם צריך, פצלו למחשבים (hosts במטריצה).
+#
+#   ddslab check examples/load_levels/large.yaml --matrix examples/load_levels/matrix.yaml
+#   ddslab calc  examples/load_levels/large.yaml --matrix examples/load_levels/matrix.yaml --html results/calc_large.html
+#   ddslab run   examples/load_levels/large.yaml --matrix examples/load_levels/matrix.yaml --out results/load_large
+
+system:
+  name: load_large
+  domain_id: 32
+
+roles:
+  hub:
+    count: 1
+    description: "צומת מרכזי"
+  edge:
+    count: 16
+    description: "צומת קצה"
+
+topics:
+  Tracks:
+    description: "תמונת מצב: 1000 ישויות, 10 עדכונים בשנייה לכל ישות, מהמרכז לכל הקצוות"
+    payload_bytes: 200
+    instances: 1000
+    rate_hz: 10
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: best_effort
+    durability: volatile
+    history_depth: 1
+
+  Status:
+    description: "סטטוס של כל צומת קצה, 5 פעמים בשנייה"
+    payload_bytes: 200
+    instances: 1
+    rate_hz: 5
+    publishers: [edge]
+    subscribers: [hub]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  Commands:
+    description: "פקודות בפרצים: 20 פקודות, 10 ms ביניהן, בשניות 20 ו-40"
+    payload_bytes: 200
+    pattern: burst
+    burst:
+      count: 20
+      interval_ms: 10
+      at_sec: [20, 40]
+    instances: 20
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  Imagery:
+    description: "קובץ או תמונה: 16 KB פעמיים בשנייה (גדול מ-MTU 1500, ולכן מתפצל ברשת)"
+    payload_bytes: 16000
+    instances: 1
+    rate_hz: 2
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: reliable
+    durability: volatile
+    history_depth: 1
+
+network:
+  mtu: 1500
+  link_overhead_bytes: 38
+  budgets_mbps: [10, 100, 1000]

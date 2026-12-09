@@ -1,0 +1,73 @@
+# עומס קטן: צומת מרכזי אחד ו-4 צמתי קצה.
+# המספרים הם הנחת פתיחה גנרית, לא נתונים של מערכת אמיתית. כשיהיו נתונים, מעדכנים
+# payload_bytes, instances, rate_hz ומספר הצמתים, והשאר נשאר כמו שהוא.
+#
+#   ddslab check examples/load_levels/small.yaml --matrix examples/load_levels/matrix.yaml
+#   ddslab calc  examples/load_levels/small.yaml --matrix examples/load_levels/matrix.yaml --html results/calc_small.html
+#   ddslab run   examples/load_levels/small.yaml --matrix examples/load_levels/matrix.yaml --out results/load_small
+
+system:
+  name: load_small
+  domain_id: 30
+
+roles:
+  hub:
+    count: 1
+    description: "צומת מרכזי"
+  edge:
+    count: 4
+    description: "צומת קצה"
+
+topics:
+  Tracks:
+    description: "תמונת מצב: 50 ישויות, 2 עדכונים בשנייה לכל ישות, מהמרכז לכל הקצוות"
+    payload_bytes: 100
+    instances: 50
+    rate_hz: 2
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: best_effort
+    durability: volatile
+    history_depth: 1
+
+  Status:
+    description: "סטטוס של כל צומת קצה, פעם בשנייה"
+    payload_bytes: 100
+    instances: 1
+    rate_hz: 1
+    publishers: [edge]
+    subscribers: [hub]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  Commands:
+    description: "פקודות בפרצים: 5 פקודות, 20 ms ביניהן, בשניות 20 ו-40"
+    payload_bytes: 100
+    pattern: burst
+    burst:
+      count: 5
+      interval_ms: 20
+      at_sec: [20, 40]
+    instances: 5
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: reliable
+    durability: transient_local
+    history_depth: 1
+
+  Imagery:
+    description: "קובץ או תמונה: 1 KB פעם בשנייה (נכנס בחבילה אחת)"
+    payload_bytes: 1000
+    instances: 1
+    rate_hz: 1
+    publishers: [hub]
+    subscribers: [edge]
+    reliability: reliable
+    durability: volatile
+    history_depth: 1
+
+network:
+  mtu: 1500
+  link_overhead_bytes: 38
+  budgets_mbps: [1, 2, 10]

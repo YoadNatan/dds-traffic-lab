@@ -1,0 +1,54 @@
+# מטריצה משותפת לשלוש רמות העומס (small.yaml, medium.yaml, large.yaml).
+# כל רמה רצה לתיקייה משלה:
+#
+#   ddslab run examples/load_levels/small.yaml  --matrix examples/load_levels/matrix.yaml --out results/load_small
+#   ddslab run examples/load_levels/medium.yaml --matrix examples/load_levels/matrix.yaml --out results/load_medium
+#   ddslab run examples/load_levels/large.yaml  --matrix examples/load_levels/matrix.yaml --out results/load_large
+#
+# מה נמדד בכל ריצה:
+#   Discovery בעלייה: כל הצמתים עולים יחד (start_spread_ms: 0), נמדדים בתים וחבילות
+#     של Discovery והזמן עד שכל צומת מצא את כל השותפים שלו.
+#   Discovery של מצטרף מאוחר: צומת קצה נוסף עולה בשנייה 30, נמדד כמה זמן לקח לו
+#     להתחבר ולקבל דגימה ראשונה.
+#   ניטור במצב יציב: Mbps וחבילות לשנייה בסך הכל, לכל Topic ולכל צומת, שיא לשנייה,
+#     גרף לאורך זמן, ונשלח מול התקבל.
+#
+# שתי ריצות לכל רמה, עם אותן הגדרות פרט ל-Discovery:
+#   static:  Static Discovery (DPSE). המשתתפים מוצאים זה את זה ב-SPDP, אבל רשימת
+#            ה-readers וה-writers ידועה מראש מקובץ XML, אז אין SEDP ברשת. זו התצורה הראשית.
+#   dynamic: Simple Discovery הרגיל של Connext (SPDP + SEDP), להשוואה.
+# בשתיהן Tracks נארז ב-batching: זה ה-Topic היחיד שבו writer אחד שולח הרבה דגימות
+# קטנות בשנייה. Status (1 עד 5 בשנייה לצומת) ו-Commands (פרצים נדירים שצריכים
+# להגיע מהר) לא מרוויחים מאריזה, ו-Imagery כבר גדול בעצמו.
+# 20 ms הוא העיכוב המרבי שהאריזה מוסיפה לדגימה של Tracks.
+#
+# לפני הריצה הראשונה עם static כדאי לוודא שה-Discovery עובד (צריך רישיון):
+#   ddslab gen    examples/load_levels/small.yaml --matrix examples/load_levels/matrix.yaml --out results/gen_small
+#   ddslab doctor --check-static results/gen_small/static
+
+duration_sec: 60
+warmup_sec: 10
+linger_sec: 3
+start_spread_ms: 0
+
+late_joiner:
+  role: edge
+  at_sec: 30
+
+variants:
+  - name: static
+    description: "Static Discovery, ו-Tracks ב-batching"
+    discovery: static
+    topics:
+      Tracks: {batching: {max_bytes: 8192, flush_ms: 20}}
+  - name: dynamic
+    description: "אותו דבר עם Simple Discovery רגיל, להשוואה"
+    topics:
+      Tracks: {batching: {max_bytes: 8192, flush_ms: 20}}
+
+scales:
+  - name: model
+
+capture:
+  enabled: true
+  iface: lo
